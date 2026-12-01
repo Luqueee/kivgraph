@@ -439,19 +439,22 @@ export * from "./lib.js";
       const configFileName = path.join(workerRoot, "tsconfig.json");
       for (let load = 0; load < loadsPerCheck; load += 1) {
         const service = LanguageService.create({ cwd: workerRoot });
-        services.push(service);
-        await service.openProject(configFileName);
-        const view = service.project(configFileName);
-        const libraries = await defaultLibraryFilesUnder(view, workerRoot);
-        expect(
-          libraries.length,
-          "the engine's default library should be installed under the worker",
-        ).toBeGreaterThan(0);
+        try {
+          await service.openProject(configFileName);
+          const view = service.project(configFileName);
+          const libraries = await defaultLibraryFilesUnder(view, workerRoot);
+          expect(
+            libraries.length,
+            "the engine's default library should be installed under the worker",
+          ).toBeGreaterThan(0);
 
-        const extraction = await extractLocalSymbols(service, view, {
-          files: libraries,
-        });
-        expect(extraction.symbols).toEqual([]);
+          const extraction = await extractLocalSymbols(service, view, {
+            files: libraries,
+          });
+          expect(extraction.symbols).toEqual([]);
+        } finally {
+          await service.close();
+        }
       }
     },
     loadsTimeoutMs,
