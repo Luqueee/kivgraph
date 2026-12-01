@@ -164,8 +164,14 @@ type SemanticUnresolved struct {
 // normaliser and the merge bridge so cross-repository edges cannot drift.
 func SemanticTargetKey(language Language, target SemanticTarget) (string, error) {
 	module := ""
-	if language == LanguageDart {
+	switch language {
+	case LanguageDart:
 		module = filepath.ToSlash(filepath.Clean(strings.TrimSpace(target.File)))
+	case LanguageMojo:
+		module = filepath.ToSlash(filepath.Clean(target.File))
+		if !filepath.IsLocal(target.File) || module == "." {
+			return "", fmt.Errorf("%w: Mojo semantic target requires a repository-relative file, got %q", ErrInvalidFacts, target.File)
+		}
 	}
 	identity := hotsnapshot.StableKeyIdentity{
 		FormatVersion: hotsnapshot.StableKeyFormatVersion,
@@ -244,6 +250,9 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		if path == "." || path == "" {
 			return Set{}, fmt.Errorf("%w: semantic file has empty path", ErrInvalidFacts)
 		}
+		if payload.Language == LanguageMojo && !filepath.IsLocal(file.Path) {
+			return Set{}, fmt.Errorf("%w: Mojo semantic file must be repository-relative, got %q", ErrInvalidFacts, file.Path)
+		}
 		key := FileKey(name, path)
 		fileKeys[path] = key
 		set.Files = append(set.Files, File{Key: key, RepositoryKey: repositoryKey, PackageKey: packageKey, Path: path, Language: payload.Language, Generated: file.Generated})
@@ -259,18 +268,21 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		}
 	}
 	for _, symbol := range payload.Symbols {
-		fileKey, ok := fileKeys[filepath.ToSlash(filepath.Clean(symbol.File))]
+		path := filepath.ToSlash(filepath.Clean(symbol.File))
+		fileKey, ok := fileKeys[path]
 		if !ok {
 			return Set{}, fmt.Errorf("%w: symbol %q references unreported file %q", ErrInvalidFacts, symbol.Name, symbol.File)
 		}
 		identity := hotsnapshot.StableKeyIdentity{FormatVersion: hotsnapshot.StableKeyFormatVersion, Language: string(payload.Language), Repository: name, Package: packageName, QualifiedName: symbol.QualifiedName, Kind: symbol.Kind, Discriminator: symbol.Signature}
-		if payload.Language == LanguageDart {
-			module := filepath.ToSlash(filepath.Clean(symbol.File))
-			collision := strings.Join([]string{symbol.QualifiedName, symbol.Kind, symbol.Signature, module}, "\x00")
+		switch payload.Language {
+		case LanguageDart:
+			identity.Module = path
+			collision := strings.Join([]string{symbol.QualifiedName, symbol.Kind, symbol.Signature, path}, "\x00")
 			if dartIdentityCounts[collision] > 1 {
-				module += "#" + strconv.Itoa(symbol.Start)
+				identity.Module += "#" + strconv.Itoa(symbol.Start)
 			}
-			identity.Module = module
+		case LanguageMojo:
+			identity.Module = path
 		}
 		canonical, err := identity.Canonical()
 		if err != nil {
@@ -286,8 +298,8 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 			lookup = symbol.File + "\x00" + symbol.QualifiedName
 		}
 		symbolKeys[lookup] = keyString
-		if symbol.Kind == "module" {
-			moduleKeys[filepath.ToSlash(filepath.Clean(symbol.File))] = keyString
+		if symbol.Kind == ModuleSymbolKind {
+			moduleKeys[path] = keyString
 		}
 		set.Symbols = append(set.Symbols, Symbol{Key: keyString, CanonicalIdentity: canonical, RepositoryKey: repositoryKey, PackageKey: packageKey, FileKey: fileKey, Language: payload.Language, Name: symbol.Name, QualifiedName: symbol.QualifiedName, Kind: symbol.Kind, Exported: symbol.Exported, Signature: symbol.Signature, Start: Position{Line: symbol.StartLine, Column: symbol.StartColumn, Offset: symbol.Start}, End: Position{Line: symbol.EndLine, Column: symbol.EndColumn, Offset: symbol.End}})
 		set.Edges = append(set.Edges, Edge{Kind: Defines, SourceKey: fileKey, TargetKey: keyString, Confidence: StructuralCertain, Provenance: definitionProvenance(payload.Language)})
@@ -490,6 +502,8 @@ func definitionProvenance(language Language) Provenance {
 		return JavaScipDefinition
 	case LanguageCSharp:
 		return CSharpScipDefinition
+	case LanguageMojo:
+		return MojoLSPDefinition
 	default:
 		return ""
 	}
@@ -505,6 +519,8 @@ func useProvenance(language Language, kind any) Provenance {
 		return JavaScipUse
 	case LanguageCSharp:
 		return CSharpScipUse
+	case LanguageMojo:
+		return MojoLSPUse
 	default:
 		return ""
 	}

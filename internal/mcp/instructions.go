@@ -35,7 +35,7 @@ func freshnessInstructions(hasIndexer bool) string {
 // call twice.
 const routingInstructions = `
 
-Kivgraph answers "what breaks if I change this" from a published Go, TypeScript, Rust, Python, Dart, Java and C# graph. Before grepping or reading files to find callers, references or impact, call find_references or get_blast_radius; to read their code, call get_source.
+Kivgraph answers "what breaks if I change this" from a published Go, TypeScript, Rust, Python, Dart, Java, C# and Mojo graph. Before grepping or reading files to find callers, references or impact, call find_references or get_blast_radius; to read their code, call get_source.
 
 Its edges are resolved by language analyzers or explicitly marked as CANDIDATE/UNRESOLVED; they are never created by matching names. Read confidence and completeness before treating an empty or partial answer as proof of absence. Grep cannot provide that distinction.
 

@@ -370,11 +370,8 @@ jobs:
         with:
           job: ${{ github.job }}
 
-      # Dart, pyright, scip-java and scip-dotnet are here for the same reason
-      # rust-analyzer is: their suites skip without them, and a skipped suite
-      # hides a whole language path from CI. They arrived with the coverage
-      # floor -- which this job now gates -- and until then the Python
-      # analyzer tests had never run in this workflow at all.
+      # Missing analyzers skip their tests, hiding entire language paths
+      # from the Go suite and its coverage floor.
       - name: Set up the semantic indexers
         uses: ./.github/actions/setup-semantic-indexers
 
@@ -398,9 +395,13 @@ jobs:
       # without a standard library while the probe the test makes afterwards
       # finds one, and `TestFullIndexesARustRepository` fails. Reproduced at
       # 7 of 8 concurrent first runs without the component and 0 of 24 with it.
+      # The synthetic provider test also loads the library as a Cargo
+      # workspace. rust-src does not ship its locked registry dependencies.
       - name: Install pinned rust-analyzer
         run: |
           rustup component add rust-analyzer rust-src
+          __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+            cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
           analyzer_dir="$(scripts/fetch-rust-analyzer.sh)"
           echo "$analyzer_dir" >> "$GITHUB_PATH"
 
@@ -624,6 +625,8 @@ jobs:
       - name: Install pinned rust-analyzer
         run: |
           rustup component add rust-analyzer rust-src
+          __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+            cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
           analyzer_dir="$(scripts/fetch-rust-analyzer.sh)"
           echo "$analyzer_dir" >> "$GITHUB_PATH"
 
@@ -838,6 +841,8 @@ jobs:
       - name: Install pinned rust-analyzer
         run: |
           rustup component add rust-analyzer rust-src
+          __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+            cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
           analyzer_dir="$(scripts/fetch-rust-analyzer.sh)"
           echo "$analyzer_dir" >> "$GITHUB_PATH"
 
@@ -923,6 +928,8 @@ jobs:
       - name: Install pinned rust-analyzer
         run: |
           rustup component add rust-analyzer rust-src
+          __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+            cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
           analyzer_dir="$(scripts/fetch-rust-analyzer.sh)"
           echo "$analyzer_dir" >> "$GITHUB_PATH"
 

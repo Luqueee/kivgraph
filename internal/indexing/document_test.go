@@ -50,6 +50,7 @@ func TestSummaryCarriesEveryNotLoadedCount(t *testing.T) {
 		RustWorkspacesNotLoaded:     5,
 		PythonRepositoriesNotLoaded: 7,
 		DartRepositoriesNotLoaded:   9,
+		MojoRepositoriesNotLoaded:   11,
 	})
 
 	want := IndexSummary{
@@ -57,6 +58,7 @@ func TestSummaryCarriesEveryNotLoadedCount(t *testing.T) {
 		RustWorkspacesNotLoaded:     5,
 		PythonRepositoriesNotLoaded: 7,
 		DartRepositoriesNotLoaded:   9,
+		MojoRepositoriesNotLoaded:   11,
 	}
 	if summary != want {
 		t.Fatalf("summary = %#v, want %#v", summary, want)
@@ -72,6 +74,7 @@ func TestSummaryCarriesEveryNotLoadedCount(t *testing.T) {
 		"rust_workspaces_not_loaded",
 		"python_repositories_not_loaded",
 		"dart_repositories_not_loaded",
+		"mojo_repositories_not_loaded",
 	} {
 		if !strings.Contains(string(encoded), key) {
 			t.Errorf("result is missing %q: %s", key, encoded)

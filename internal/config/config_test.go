@@ -31,6 +31,7 @@ repositories:
       - go
       - typescript
       - rust
+      - mojo
     manifests:
       - package.json
     roots:
@@ -66,6 +67,9 @@ repositories:
 	}
 	if loaded.Config.Dart.AnalyzerCommand != "dart" || loaded.Config.Dart.SDKPath != "dart" || loaded.Config.Dart.MaximumWorkers != 2 || !loaded.Config.Dart.IncludeTests || loaded.Config.Dart.IncludeGenerated || loaded.Config.Dart.IncludeExternal || loaded.Config.Dart.IncludeSDK || loaded.Config.Dart.PackageConfig != "auto" || !loaded.Config.Dart.WaitForAnalysis || loaded.Config.Dart.MaximumAnalysisTime != Duration(5*time.Minute) {
 		t.Fatalf("Dart defaults = %#v", loaded.Config.Dart)
+	}
+	if got := loaded.Config.Mojo.AnalyzerCommand; got != "mojo-lsp-server" {
+		t.Fatalf("Mojo analyzer command = %q, want mojo-lsp-server", got)
 	}
 	if !loaded.Config.Go.IncludeTests {
 		t.Fatal("go.include_tests defaults to false, want true: the graph answers for the tests that use a symbol")
@@ -126,7 +130,7 @@ func TestRustDefaultsKeepBuildArtifactsOutsideEveryRepository(t *testing.T) {
 // its aliases in one place: a second list is what let `init` accept a language
 // the pass refuses.
 func TestSupportedLanguagesCoversEveryAnalysedLanguage(t *testing.T) {
-	for _, language := range []string{"go", "typescript", "javascript", "ts", "js", "rust", "rs", "python", "py", "dart", "  RUST  "} {
+	for _, language := range []string{"go", "typescript", "javascript", "ts", "js", "rust", "rs", "python", "py", "dart", "java", "csharp", "cs", "  MOJO  "} {
 		if !SupportedLanguage(language) {
 			t.Fatalf("SupportedLanguage(%q) = false", language)
 		}
@@ -279,6 +283,11 @@ rust:
   maximum_workspaces: -1
 `,
 			wantError: "config.rust.maximum_workspaces: must not be negative",
+		},
+		{
+			name:      "blank Mojo analyzer command",
+			contents:  "version: 1\nmojo:\n  analyzer_command: '   '\n",
+			wantError: "config.mojo.analyzer_command: must not be empty",
 		},
 		{
 			// A word nothing implements is a setting that lies: the pass

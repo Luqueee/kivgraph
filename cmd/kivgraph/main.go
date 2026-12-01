@@ -38,6 +38,7 @@ import (
 	"github.com/Luqueee/kivgraph/internal/invalidation"
 	"github.com/Luqueee/kivgraph/internal/logging"
 	mcpserver "github.com/Luqueee/kivgraph/internal/mcp"
+	"github.com/Luqueee/kivgraph/internal/mojoloader"
 	"github.com/Luqueee/kivgraph/internal/procstat"
 	"github.com/Luqueee/kivgraph/internal/rebuild"
 	"github.com/Luqueee/kivgraph/internal/rustloader"
@@ -1484,7 +1485,7 @@ func initFlagSet(options *initOptions) *flag.FlagSet {
 	flags.StringVar(&options.ConfigPath, "config", "", "configuration file")
 	flags.StringVar(&options.RepositoriesPath, "repositories", "", "repository registry file")
 	flags.BoolVar(&options.Force, "force", false, "replace existing configuration files")
-	flags.StringVar(&options.Languages, "languages", "go", "comma-separated repository languages")
+	flags.StringVar(&options.Languages, "languages", "go", "comma-separated repository languages: "+strings.Join(config.SupportedLanguages(), ", "))
 	flags.Var(&options.Repository, "repository", "register NAME=PATH (repeatable)")
 	return flags
 }
@@ -1630,12 +1631,9 @@ func indexFullFlagSet(options *indexFullOptions) *flag.FlagSet {
 	return flags
 }
 
-// writeIndexSummary reports what each language pass observed, one line per
-// language, always all five. A language absent from the output reads as a
-// language with no code, and the not-loaded counts are what keep that from
-// being confused with a repository this machine could not read: they were
-// counted before they were printed, and a count nobody prints is a warning
-// nobody has.
+// writeIndexSummary reports every language, even when its counters are zero.
+// The not-loaded counts distinguish a language with no code from a
+// repository this machine could not read.
 func writeIndexSummary(stdout io.Writer, indexReport indexer.FullReport) {
 	writeInfo(
 		stdout, "index.go: repositories=%d modules=%d not_loaded=%d workspaces=%d loads=%d definitions=%d references=%d unresolved=%d diagnostics=%d",
@@ -1698,6 +1696,14 @@ func writeIndexSummary(stdout io.Writer, indexReport indexer.FullReport) {
 		indexReport.CSharpSymbols,
 		indexReport.CSharpReferences,
 		indexReport.CSharpUnresolved,
+	)
+	writeInfo(
+		stdout, "index.mojo: repositories=%d not_loaded=%d symbols=%d references=%d unresolved=%d",
+		indexReport.MojoRepositories,
+		indexReport.MojoRepositoriesNotLoaded,
+		indexReport.MojoSymbols,
+		indexReport.MojoReferences,
+		indexReport.MojoUnresolved,
 	)
 }
 
@@ -1774,6 +1780,9 @@ func writeIndexDetails(stdout io.Writer, indexReport indexer.FullReport) {
 	}
 }
 
+// The budget covers the whole index process tree, not just the Go heap.
+const maxIndexMemoryBytes = 2 << 30
+
 func runIndexFull(args []string, stdout, stderr io.Writer) int {
 	var options indexFullOptions
 	flags := indexFullFlagSet(&options)
@@ -1784,7 +1793,14 @@ func runIndexFull(args []string, stdout, stderr io.Writer) int {
 		writeCommandError(stderr, "index --full: unexpected arguments: %v", flags.Args())
 		return 2
 	}
+	if err := protectIndexMemory(); err != nil {
+		writeCommandError(stderr, "index --full: cannot enforce index memory limit: %v", err)
+		return 1
+	}
+	return runProtectedIndexFull(options, stdout, stderr)
+}
 
+func runProtectedIndexFull(options indexFullOptions, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	loaded, err := config.LoadProfile(options.ConfigPath, options.Profile)
 	if err != nil {
@@ -2389,6 +2405,7 @@ func runDoctorToolchains(stdout io.Writer, report func(string, bool, string), co
 	needsDart := false
 	needsJava := false
 	needsCSharp := false
+	needsMojo := false
 	for _, repository := range repositories {
 		for _, language := range repository.Languages {
 			switch strings.ToLower(strings.TrimSpace(language)) {
@@ -2406,6 +2423,8 @@ func runDoctorToolchains(stdout io.Writer, report func(string, bool, string), co
 				needsJava = true
 			case "csharp", "cs":
 				needsCSharp = true
+			case "mojo":
+				needsMojo = true
 			}
 		}
 	}
@@ -2428,6 +2447,13 @@ func runDoctorToolchains(stdout io.Writer, report func(string, bool, string), co
 	reportExternalToolchain(report, "dart", configuration.Dart.AnalyzerCommand, needsDart)
 	reportExternalToolchain(report, "java", configuration.Java.IndexerCommand, needsJava)
 	reportExternalToolchain(report, "csharp", configuration.CSharp.IndexerCommand, needsCSharp)
+	if !needsMojo {
+		report("toolchain.mojo", true, "not configured")
+	} else if resolved, err := mojoloader.ResolveCommand(configuration.Mojo.AnalyzerCommand); err != nil {
+		report("toolchain.mojo", false, err.Error())
+	} else {
+		report("toolchain.mojo", true, resolved)
+	}
 }
 
 func reportPythonToolchain(report func(string, bool, string), configuration config.Config, needed bool) {

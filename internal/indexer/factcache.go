@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/Luqueee/kivgraph/internal/facts"
 	"github.com/Luqueee/kivgraph/internal/goworkspace"
 	"github.com/Luqueee/kivgraph/internal/javaloader"
+	"github.com/Luqueee/kivgraph/internal/mojoloader"
 	"github.com/Luqueee/kivgraph/internal/pythonloader"
 	"github.com/Luqueee/kivgraph/internal/sourceobservation"
 	"github.com/Luqueee/kivgraph/internal/workspace"
@@ -129,14 +131,15 @@ type cacheInput struct {
 type CacheRefusalReason string
 
 const (
-	CacheRefusalNoEntry      CacheRefusalReason = "no_entry"
-	CacheRefusalUnreadable   CacheRefusalReason = "unreadable_entry"
-	CacheRefusalMalformed    CacheRefusalReason = "malformed_entry"
-	CacheRefusalIncompatible CacheRefusalReason = "incompatible_entry"
-	CacheRefusalAnalyzer     CacheRefusalReason = "analyzer_changed"
-	CacheRefusalLocalContent CacheRefusalReason = "local_content_changed"
-	CacheRefusalDependency   CacheRefusalReason = "dependency_changed"
-	CacheRefusalRegistry     CacheRefusalReason = "registry_changed"
+	CacheRefusalNoEntry        CacheRefusalReason = "no_entry"
+	CacheRefusalUnreadable     CacheRefusalReason = "unreadable_entry"
+	CacheRefusalMalformed      CacheRefusalReason = "malformed_entry"
+	CacheRefusalIncompatible   CacheRefusalReason = "incompatible_entry"
+	CacheRefusalAnalyzer       CacheRefusalReason = "analyzer_changed"
+	CacheRefusalLocalContent   CacheRefusalReason = "local_content_changed"
+	CacheRefusalDependency     CacheRefusalReason = "dependency_changed"
+	CacheRefusalRegistry       CacheRefusalReason = "registry_changed"
+	CacheRefusalExternalInputs CacheRefusalReason = "untracked_external_inputs"
 )
 
 // cacheEntry is the facts of one unit together with every input that produced
@@ -358,6 +361,13 @@ func (cache *factCache) analyse(
 	if !cache.enabled() {
 		return analyseUnit(ctx, options, unit, inputs)
 	}
+	// shortcut: Mojo SDK packages and external import roots are not tracked;
+	// allow cache lookup and admission only when those inputs can be fingerprinted.
+	if unit.kind == unitSemantic && unit.language == facts.LanguageMojo {
+		cache.refuse(CacheRefusalExternalInputs)
+		cache.misses.Add(1)
+		return analyseUnit(ctx, options, unit, inputs)
+	}
 
 	identity := cache.identity(unit)
 	localAddress := cache.localAddress(unit, options, inputs)
@@ -395,6 +405,13 @@ func (cache *factCache) analyse(
 	// describes: storing the failure would make "download the dependencies
 	// and index again" a no-op.
 	if result.notLoaded {
+		return result, nil
+	}
+	// rust-analyzer can return a partial index after metadata fails. Filling
+	// Cargo's registry cache should let the next pass finish that load.
+	if unit.kind == unitRust && slices.ContainsFunc(result.diagnostics, func(diagnostic string) bool {
+		return strings.Contains(diagnostic, "`cargo metadata` failed")
+	}) {
 		return result, nil
 	}
 	cache.store(identity, localAddress, unit, options, inputs, result)
@@ -1190,6 +1207,16 @@ func observeAnalyzer(options FullOptions) (string, map[string]string, error) {
 		options.CSharpIncludeTests, options.CSharpIncludeGenerated, options.CSharpSkipRestore,
 		strings.TrimSpace(options.CSharpTargetDirectory))
 	hash.printf("csharp-indexer=%s\x00", cSharpIndexerFingerprint(options))
+	if len(repositoriesForLanguage(options.Repositories, string(facts.LanguageMojo))) != 0 {
+		hash.part(analyzerPartMojo)
+		command := strings.TrimSpace(options.MojoAnalyzerCommand)
+		resolved, err := mojoloader.ResolveCommand(command)
+		fingerprint := "absent"
+		if err == nil {
+			fingerprint = fileFingerprint(resolved)
+		}
+		hash.printf("mojo=%s\x00mojo-analyzer=%s\x00", command, fingerprint)
+	}
 	hash.part(analyzerPartPython)
 	hash.printf("python-worker=%s\x00", pythonProducerFingerprint(options))
 	hash.part(analyzerPartBinary)

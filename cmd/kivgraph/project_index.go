@@ -54,7 +54,14 @@ func runIndexProject(args []string, stdout, stderr io.Writer) int {
 		writeCommandError(stderr, "index: unexpected arguments: %v", flags.Args())
 		return 2
 	}
+	if err := protectIndexMemory(); err != nil {
+		writeCommandError(stderr, "index: cannot enforce index memory limit; nothing was written: %v", err)
+		return 1
+	}
+	return runProtectedIndexProject(options, stdout, stderr)
+}
 
+func runProtectedIndexProject(options indexProjectOptions, stdout, stderr io.Writer) int {
 	projectRoot, err := currentProjectRoot()
 	if err != nil {
 		writeCommandError(stderr, "index: %v", err)
@@ -132,16 +139,10 @@ func runIndexProject(args []string, stdout, stderr io.Writer) int {
 		writeInfo(messageWriter, "project registry: %s (existing)", repositoryName)
 	}
 
-	fullArgs := []string{
-		"--config", loaded.ConfigPath,
-		"--repositories", loaded.RepositoriesPath,
-		"--profile", loaded.Profile,
-		"--resolver-version", options.ResolverVersion,
-	}
-	if options.JSONOutput {
-		fullArgs = append(fullArgs, "--json")
-	}
-	return runIndexFull(fullArgs, stdout, stderr)
+	return runProtectedIndexFull(indexFullOptions{
+		ConfigPath: loaded.ConfigPath, RepositoriesPath: loaded.RepositoriesPath,
+		Profile: loaded.Profile, ResolverVersion: options.ResolverVersion, JSONOutput: options.JSONOutput,
+	}, stdout, stderr)
 }
 
 func currentProjectRoot() (string, error) {

@@ -7,6 +7,11 @@ integrity, compatibility or verification contract declared at the root.
 What these commands run lives in `internal/`; only their observable surface is
 here.
 
+Both `index` forms install the OS memory guard before reading the checkout.
+MCP rebuilds use this same executable; never put the query server or the
+caller's shell into the indexing job. If isolation is unavailable, refuse
+the pass instead of falling back to a Go heap limit (ADR 0167).
+
 ## The command table
 
 - The command line is declared **once**, in `cmd/kivgraph/commands.go`, and

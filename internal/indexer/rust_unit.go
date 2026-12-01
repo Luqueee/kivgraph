@@ -177,6 +177,7 @@ func indexRustWorkspace(
 		IncludeTests:      options.RustIncludeTests,
 		AllowNetwork:      options.RustAllowNetwork,
 		Sysroot:           options.RustSysroot,
+		SysrootWorkspace:  facts.IsSyntheticRepository(rustUnit.repository.Name),
 		Threads:           rustAnalyzerThreads(options),
 	})
 	if runErr != nil {
@@ -255,6 +256,13 @@ func composedRustTargets(analysis rustloader.Analysis) map[string]composedTarget
 			Package:    relation.TargetCrate.Name,
 			Symbol:     relation.TargetQualifiedName,
 		}
+	}
+	for _, dependency := range analysis.Dependencies {
+		if dependency.TargetRepository == "" {
+			continue
+		}
+		key := facts.PackageKey(facts.LanguageRust, dependency.TargetRepository, dependency.TargetCrate.Name)
+		targets[key] = composedTarget{Repository: dependency.TargetRepository, Package: dependency.TargetCrate.Name}
 	}
 	return targets
 }
@@ -623,7 +631,8 @@ func rustAnalysisFingerprint(options FullOptions) string {
 	}()
 	wait.Wait()
 
-	fmt.Fprintf(hash, "command=%s\x00", strings.Join(command, " "))
+	// Older Rust entries lack the dependency targets needed to close their edges.
+	fmt.Fprintf(hash, "package-targets=1\x00command=%s\x00", strings.Join(command, " "))
 	fmt.Fprint(hash, analyzer)
 	features := append([]string(nil), options.RustFeatures...)
 	sort.Strings(features)

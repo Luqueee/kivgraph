@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -713,6 +714,19 @@ func TestCommandHelpListsFlagsOnStdout(t *testing.T) {
 			t.Fatalf("stdout = %q, want it to contain %q", stdout.String(), want)
 		}
 	}
+}
+
+func TestInitHelpListsMojo(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"kivgraph", "init", "--help"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("init --help exit = %d, stderr = %q", code, stderr.String())
+	}
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		if strings.Contains(line, "--languages") && strings.Contains(line, "mojo") {
+			return
+		}
+	}
+	t.Fatalf("init --help does not list Mojo for --languages:\n%s", stdout.String())
 }
 
 // TestUnknownFlagNamesItselfAndExitsTwo keeps a real mistake distinguishable
@@ -1956,6 +1970,47 @@ func TestReportRustToolchainNamesTheMissingPrerequisite(t *testing.T) {
 	}
 }
 
+func TestDoctorMojoToolchain(t *testing.T) {
+	executable := filepath.Join(t.TempDir(), "custom Mojo language server")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	missing := executable + "-missing"
+	for _, test := range []struct {
+		name       string
+		command    string
+		configured bool
+		wantPass   bool
+		wantDetail string
+	}{
+		{"not configured", missing, false, true, "not configured"},
+		{"not installed", missing, true, false, missing},
+		{"configured executable", executable, true, true, executable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			configuration := config.DefaultConfig()
+			configuration.Mojo.AnalyzerCommand = test.command
+			var repositories []workspace.Repository
+			if test.configured {
+				repositories = []workspace.Repository{{Languages: []string{"mojo"}}}
+			}
+			called := false
+			runDoctorToolchains(io.Discard, func(name string, passed bool, detail string) {
+				if name != "toolchain.mojo" {
+					return
+				}
+				called = true
+				if passed != test.wantPass || !strings.Contains(detail, test.wantDetail) {
+					t.Errorf("toolchain.mojo = (%t, %q), want (%t, detail containing %q)", passed, detail, test.wantPass, test.wantDetail)
+				}
+			}, configuration, repositories)
+			if !called {
+				t.Error("doctor did not report toolchain.mojo")
+			}
+		})
+	}
+}
+
 // TestRunIndexFullEventsWritesOnlyTheEventStream fixes the channel a server
 // reads. stdout is the protocol: one result event, and no line of the report a
 // person would read, because a report interleaved with events is a stream the
@@ -2127,6 +2182,13 @@ func TestWriteIndexSummaryNamesWhatWasNotLoaded(t *testing.T) {
 		PythonRepositoriesNotLoaded: 3,
 		DartRepositoriesNotLoaded:   4,
 		TypeScriptNotLoaded:         5,
+		JavaRepositoriesNotLoaded:   6,
+		CSharpRepositoriesNotLoaded: 7,
+		MojoRepositories:            8,
+		MojoRepositoriesNotLoaded:   9,
+		MojoSymbols:                 10,
+		MojoReferences:              11,
+		MojoUnresolved:              12,
 	})
 
 	report := stdout.String()
@@ -2136,16 +2198,12 @@ func TestWriteIndexSummaryNamesWhatWasNotLoaded(t *testing.T) {
 		"index.python: repositories=0 not_loaded=3",
 		"index.typescript: repositories=0 not_loaded=5",
 		"index.dart: repositories=0 not_loaded=4",
+		"index.java: repositories=0 not_loaded=6",
+		"index.csharp: repositories=0 not_loaded=7",
+		"index.mojo: repositories=8 not_loaded=9 symbols=10 references=11 unresolved=12",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report is missing %q:\n%s", want, report)
-		}
-	}
-	// Five languages, always, so a missing line is never read as a missing
-	// language.
-	for _, language := range [...]string{"index.go:", "index.typescript:", "index.rust:", "index.python:", "index.dart:"} {
-		if !strings.Contains(report, language) {
-			t.Errorf("report does not name %s:\n%s", language, report)
 		}
 	}
 }
@@ -2174,6 +2232,7 @@ func TestWriteIndexDetailsNamesWhatWasNotRead(t *testing.T) {
 		SemanticNotRead: []string{
 			"python: jobs: REPOSITORY_NOT_LOADED: producer exited",
 			"csharp: svc: REPOSITORY_NOT_LOADED: no .sln or .csproj in svc",
+			"mojo: kernels: REPOSITORY_NOT_LOADED: language server exited",
 			// A line with no language in front is still printed, and says so.
 			"malformed",
 		},
@@ -2191,6 +2250,7 @@ func TestWriteIndexDetailsNamesWhatWasNotRead(t *testing.T) {
 		"index.rust.diagnostic: core: unresolved macro",
 		"index.python.not_read: jobs: REPOSITORY_NOT_LOADED: producer exited",
 		"index.csharp.not_read: svc: REPOSITORY_NOT_LOADED: no .sln or .csproj in svc",
+		"index.mojo.not_read: kernels: REPOSITORY_NOT_LOADED: language server exited",
 		"index.semantic.not_read: malformed",
 		"index.rust.no_workspace: docs declares no Cargo manifest, so it contributes nothing",
 		"",
@@ -2678,7 +2738,11 @@ func TestRunIndexFullFailsOnSourcesItCannotRead(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			if code := runIndexFull(testCase.args, &stdout, &stderr); code != 1 {
+			var options indexFullOptions
+			if err := indexFullFlagSet(&options).Parse(testCase.args); err != nil {
+				t.Fatal(err)
+			}
+			if code := runProtectedIndexFull(options, &stdout, &stderr); code != 1 {
 				t.Fatalf("runIndexFull(%v) = %d, want 1 (stderr=%q)", testCase.args, code, stderr.String())
 			}
 			if !strings.Contains(stderr.String(), "index --full:") {

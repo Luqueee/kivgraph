@@ -148,6 +148,8 @@ var canonicalProvenanceValues = []facts.Provenance{
 	facts.CSharpScipUse,
 	facts.TypeScriptImplementationDeclared,
 	facts.TypeScriptImplementationStructural,
+	facts.MojoLSPDefinition,
+	facts.MojoLSPUse,
 }
 
 // exactConfidenceValues is the subset of canonicalConfidenceValues that

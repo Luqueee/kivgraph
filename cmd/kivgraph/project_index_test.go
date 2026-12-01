@@ -32,7 +32,7 @@ func TestRunIndexRejectsAnEmptyProjectBeforeWritingState(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	var stdout, stderr bytes.Buffer
-	if got := run([]string{"kivgraph", "index"}, &stdout, &stderr); got != 1 {
+	if got := runProtectedIndexProject(indexProjectOptions{}, &stdout, &stderr); got != 1 {
 		t.Fatalf("run(index) = %d, want 1; stdout=%q stderr=%q", got, stdout.String(), stderr.String())
 	}
 	if !strings.Contains(stderr.String(), "no supported source language detected") {
@@ -150,7 +150,7 @@ func TestRunIndexRejectsAProjectStateSymlink(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	var stdout, stderr bytes.Buffer
-	if got := run([]string{"kivgraph", "index"}, &stdout, &stderr); got != 1 {
+	if got := runProtectedIndexProject(indexProjectOptions{}, &stdout, &stderr); got != 1 {
 		t.Fatalf("run(index) = %d, want 1; stderr=%q", got, stderr.String())
 	}
 	if !strings.Contains(stderr.String(), "symbolic-link project state") {

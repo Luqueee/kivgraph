@@ -46,6 +46,9 @@ surface has its own in `internal/mcp/AGENTS.md`.
   `hotsnapshot.UnresolvedScopes` selects exactly the rows whose file is not set,
   so one that gained one would stop bounding its repository and questions about
   it would go back to saying `COMPLETE` over a hole.
+- Mojo uses an immutable LSP document per file per pass. Resolve the token
+  from the consumer: the SDK's reverse lookup misses cross-file callers.
+  Keep the UTF-8 column and overload cases in the real-SDK fixture (ADR 0166).
 - `go/types` travels linked into the binary: Kivgraph only type-checks up to the
   language version of the toolchain that compiled it. A module registered above
   that ceiling is left out of `goworkspace.BuildPlan` and declared
@@ -193,8 +196,8 @@ surface has its own in `internal/mcp/AGENTS.md`.
 - A read-only opening of the canonical graph receives a buffer pool proportional
   to that graph -twice its size, between 256 MiB and 2 GiB-, never the 80 % of
   system memory the engine gives by default: a scan reads each page once and
-  closes. A write opening keeps the default, which is the cache a `COPY` of
-  millions of rows needs.
+  closes. A canonical write uses a 256 MiB pool. Stage its CSVs next to the
+  candidate database, not in a possibly RAM-backed temporary directory.
 - The catalogue in `canonical_integrity.go` is the list the native layer uses to
   validate an edge. A new provenance that does not enter there passes every test
   without the `ladybug` tag and breaks integrity at publish time; the guard that

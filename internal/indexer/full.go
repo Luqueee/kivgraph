@@ -68,6 +68,9 @@ const (
 	PhaseJava ProgressPhase = "java"
 	// PhaseCSharp is one C# repository.
 	PhaseCSharp ProgressPhase = "csharp"
+
+	// PhaseMojo is one Mojo repository.
+	PhaseMojo ProgressPhase = "mojo"
 	// PhaseSemantic names a semantic unit whose language has no phase of its
 	// own. Nothing reaches it today; it exists so an unnamed language reports
 	// progress under a truthful label instead of another language's.
@@ -187,7 +190,10 @@ type FullOptions struct {
 	CSharpSkipRestore      bool
 	CSharpTargetDirectory  string
 	CSharpMaximumIndexTime time.Duration
-	WorkingDirectory       string
+
+	MojoAnalyzerCommand string
+
+	WorkingDirectory string
 	// CacheMode selects whether a unit may be served from its stored
 	// facts. Empty is CacheOff.
 	CacheMode CacheMode
@@ -328,6 +334,12 @@ type FullReport struct {
 	CSharpReferences            int
 	CSharpUnresolved            int
 	CSharpRepositoriesNotLoaded int
+
+	MojoRepositories          int
+	MojoSymbols               int
+	MojoReferences            int
+	MojoUnresolved            int
+	MojoRepositoriesNotLoaded int
 	// SemanticNotRead names each repository an analyzer ran on and could not
 	// read, one line each: `language: repository: reason: detail`. It is to
 	// the four `...RepositoriesNotLoaded` counts what GoModulesNotRead is to
@@ -463,6 +475,7 @@ func FullWithRepositories(ctx context.Context, options FullOptions, repositories
 	cSharpRepositories := repositoriesForLanguage(repositories, "csharp")
 	cSharpRepositories = append(cSharpRepositories, repositoriesForLanguage(repositories, "cs")...)
 	cSharpRepositories = dedupeRepositories(cSharpRepositories)
+	mojoRepositories := repositoriesForLanguage(repositories, string(facts.LanguageMojo))
 	report := FullReport{
 		GoRepositories:         len(goRepositories),
 		TypeScriptRepositories: len(typeScriptRepositories),
@@ -471,6 +484,7 @@ func FullWithRepositories(ctx context.Context, options FullOptions, repositories
 		DartRepositories:       len(dartRepositories),
 		JavaRepositories:       len(javaRepositories),
 		CSharpRepositories:     len(cSharpRepositories),
+		MojoRepositories:       len(mojoRepositories),
 	}
 	typeScriptDiscovered, err := discoverTypeScriptPackages(
 		ctx, typeScriptRepositories, options.TypeScriptIncludeUnclaimedSources,
@@ -601,6 +615,7 @@ func FullWithRepositories(ctx context.Context, options FullOptions, repositories
 	units = append(units, semanticUnits(dartRepositories, facts.LanguageDart)...)
 	units = append(units, semanticUnits(javaRepositories, facts.LanguageJava)...)
 	units = append(units, semanticUnits(cSharpRepositories, facts.LanguageCSharp)...)
+	units = append(units, semanticUnits(mojoRepositories, facts.LanguageMojo)...)
 	results, cacheReport, cacheCommit, cacheDiscard, err := analyse(ctx, options, units, analysisInputs{
 		moduleRegistry:     moduleRegistry,
 		conflictingModules: conflictingModules,
@@ -654,6 +669,10 @@ func FullWithRepositories(ctx context.Context, options FullOptions, repositories
 			report.RustCrates += len(unit.rust.crates)
 			if result.notLoaded {
 				report.RustWorkspacesNotLoaded++
+				if unit.repository.Name == report.RustSysroot {
+					report.RustSysroot = ""
+					report.RustSysrootReason = string(rustloader.UnresolvedWorkspaceNotLoaded)
+				}
 			}
 			report.RustDiagnostics = append(report.RustDiagnostics, result.diagnostics...)
 			report.RustSymbols += result.symbols
@@ -1253,6 +1272,8 @@ func mergeSets(sets []facts.Set, repositories []workspace.Repository) facts.Set 
 // `add_impl!`, so it exists in no source range and no index defines it.
 const ProviderDefinitionNotIndexed = "PROVIDER_DEFINITION_NOT_INDEXED"
 
+const providerPackageNotIndexed = "PROVIDER_PACKAGE_NOT_INDEXED"
+
 // closeCrossRepositoryEdges drops the edges whose target no repository of this
 // pass published, and declares each one instead.
 //
@@ -1265,20 +1286,20 @@ const ProviderDefinitionNotIndexed = "PROVIDER_DEFINITION_NOT_INDEXED"
 // no index. Publishing that edge dangles the graph and aborts the pass; hiding
 // it would remove the only trace that the use was observed.
 //
-// The dropped edge becomes an unresolved reference with its evidence, which is
-// what the observation actually supports: this repository uses that symbol, and
-// the repository that provides it does not publish the declaration.
+// The provider can also fail to load at all. A Rust dependency on a crate that
+// the provider did not publish becomes an unresolved reference at the observed
+// use, just as a missing symbol declaration does.
 func closeCrossRepositoryEdges(merged facts.Set, composed map[string]composedTarget) (facts.Set, int) {
 	symbols := make(map[string]facts.Symbol, len(merged.Symbols))
 	for _, symbol := range merged.Symbols {
 		symbols[symbol.Key] = symbol
 	}
-	placed := make(map[string]struct{}, len(merged.Packages)+len(merged.Files))
+	placed := make(map[string]string, len(merged.Packages)+len(merged.Files))
 	for _, entry := range merged.Packages {
-		placed[entry.Key] = struct{}{}
+		placed[entry.Key] = entry.RepositoryKey
 	}
 	for _, entry := range merged.Files {
-		placed[entry.Key] = struct{}{}
+		placed[entry.Key] = ""
 	}
 	evidence := make(map[string]facts.Evidence, len(merged.Evidence))
 	for _, entry := range merged.Evidence {
@@ -1295,18 +1316,32 @@ func closeCrossRepositoryEdges(merged facts.Set, composed map[string]composedTar
 			kept = append(kept, edge)
 			continue
 		}
-		source, sourceKnown := symbols[edge.SourceKey]
 		target, described := composed[edge.TargetKey]
-		if !sourceKnown || !described {
-			// Nothing here can say what was observed: an end that is not a
-			// symbol of this graph, or a key no unit reported composing.
-			// Validation names it rather than this dropping it unexplained.
-			kept = append(kept, edge)
-			continue
+		if described {
+			observed := evidence[edge.EvidenceKey]
+			if (edge.Kind == facts.PackageDependsOn || edge.Kind == facts.ModuleDependsOn) &&
+				edge.Provenance == facts.RustAnalyzerMoniker && target.Symbol == "" {
+				if repository := placed[edge.SourceKey]; repository != "" && observed.RepositoryKey == repository {
+					merged.Unresolved = append(merged.Unresolved, facts.UnresolvedReference{
+						RepositoryKey:    repository,
+						Language:         facts.LanguageRust,
+						FileKey:          observed.FileKey,
+						Start:            observed.Start,
+						RequestedPackage: target.Package,
+						Reason:           providerPackageNotIndexed,
+						Detail:           fmt.Sprintf("%s did not publish the crate %s", target.Repository, target.Package),
+					})
+					dropped++
+					continue
+				}
+			} else if source, exists := symbols[edge.SourceKey]; exists {
+				merged.Unresolved = append(merged.Unresolved, unresolvedFromEdge(edge, source, target, observed))
+				dropped++
+				continue
+			}
 		}
-		dropped++
-		merged.Unresolved = append(merged.Unresolved,
-			unresolvedFromEdge(edge, source, target, evidence[edge.EvidenceKey]))
+		// Let validation report a malformed edge that no unit can explain.
+		kept = append(kept, edge)
 	}
 	merged.Edges = kept
 	if dropped != 0 {
@@ -1329,13 +1364,8 @@ type composedTarget struct {
 // unresolvedFromEdge describes a use whose provider does not publish its target.
 //
 // A registered provider gets one entry per use, with the position that was
-// observed: whoever reads it wants to go there. A derived provider gets one per
-// symbol, with no position at all, and the reason is measured. The standard
-// library declares every operator on every primitive through macros, so on one
-// real repository this produced 4.165 entries over 205 symbols -- `u64::add`,
-// `f64::div`, `usize::PartialEq::eq` -- and buried the 791 gaps that were about
-// the repository's own dependencies. A class that is a property of the provider
-// is declared like one, which is what `MACRO_EXPANSION_DISABLED` already does.
+// observed. A derived provider gets one per symbol: macro-generated declarations
+// in the standard library would otherwise overwhelm the repository's own gaps.
 func unresolvedFromEdge(
 	edge facts.Edge,
 	source facts.Symbol,
@@ -1350,7 +1380,7 @@ func unresolvedFromEdge(
 		Reason:           ProviderDefinitionNotIndexed,
 	}
 	if facts.IsSyntheticRepository(target.Repository) {
-		entry.Detail = fmt.Sprintf("%s of %s is generated by a macro and exists in no indexed source range, so every use of it in this repository is absent from the graph",
+		entry.Detail = fmt.Sprintf("no indexed declaration of %s is available in %s, so every use of it in this repository is absent from the graph",
 			target.Symbol, target.Package)
 		return entry
 	}
@@ -1591,6 +1621,10 @@ func (report *FullReport) addSemantic(language facts.Language, result analysisRe
 		symbols, references, unresolved, notLoaded =
 			&report.CSharpSymbols, &report.CSharpReferences,
 			&report.CSharpUnresolved, &report.CSharpRepositoriesNotLoaded
+	case facts.LanguageMojo:
+		symbols, references, unresolved, notLoaded =
+			&report.MojoSymbols, &report.MojoReferences,
+			&report.MojoUnresolved, &report.MojoRepositoriesNotLoaded
 	default:
 		// A semantic unit whose language has no counters would be indexed
 		// and then reported as nothing, which reads as a language with no
@@ -2325,6 +2359,7 @@ func dedupeRepositories(repositories []workspace.Repository) []workspace.Reposit
 var semanticSchedule = []facts.Language{
 	facts.LanguagePython, facts.LanguageDart, facts.LanguageJava,
 	facts.LanguageCSharp,
+	facts.LanguageMojo,
 }
 
 // semanticBudget is the worker limit and progress phase of one semantic
@@ -2339,6 +2374,8 @@ func semanticBudget(options FullOptions, language facts.Language) (int, Progress
 		return javaWorkerLimit(options), PhaseJava
 	case facts.LanguageCSharp:
 		return cSharpWorkerLimit(options), PhaseCSharp
+	case facts.LanguageMojo:
+		return 1, PhaseMojo
 	default:
 		return 1, PhaseSemantic
 	}

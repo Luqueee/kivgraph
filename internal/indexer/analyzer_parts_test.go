@@ -46,7 +46,11 @@ func TestAnalyzerPartsNameTheOptionThatMoved(t *testing.T) {
 		"the Dart SDK":         {func(o *FullOptions) { o.DartSDKPath = "/sdk" }, []string{"dart"}},
 		"the Java build tool":  {func(o *FullOptions) { o.JavaBuildTool = "gradle" }, []string{"java"}},
 		"the C# project":       {func(o *FullOptions) { o.CSharpProject = "app.csproj" }, []string{"csharp"}},
-		"a Rust feature":       {func(o *FullOptions) { o.RustFeatures = []string{"serde"} }, []string{"rust"}},
+		"a Mojo repository": {func(o *FullOptions) {
+			o.Repositories = []workspace.Repository{{Languages: []string{"mojo"}}}
+			o.MojoAnalyzerCommand = "local-mojo-lsp-server"
+		}, []string{"mojo"}},
+		"a Rust feature": {func(o *FullOptions) { o.RustFeatures = []string{"serde"} }, []string{"rust"}},
 		"two languages at once": {func(o *FullOptions) {
 			o.RustFeatures = []string{"serde"}
 			o.GoBuildTags = []string{"integration"}

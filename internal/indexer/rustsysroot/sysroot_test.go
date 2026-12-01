@@ -52,6 +52,8 @@ func requireSysrootSources(t *testing.T) rustloader.SysrootProvider {
 func TestFullIndexesTheStandardLibraryAsASyntheticProvider(t *testing.T) {
 	testsupport.RequireRustAnalyzer(t)
 	sysroot := requireSysrootSources(t)
+	// Rust-src alone does not include the registry crates in the library's
+	// lockfile. Prefetch them during toolchain setup, not in this offline pass.
 	options := indexer.FullOptions{
 		Repositories:        []workspace.Repository{stdlibFixture(t)},
 		RustAnalyzer:        "rust-analyzer",
@@ -65,13 +67,17 @@ func TestFullIndexesTheStandardLibraryAsASyntheticProvider(t *testing.T) {
 
 	set, report, err := indexer.Full(context.Background(), options)
 	if err != nil {
-		t.Fatalf("Full() error = %v", err)
+		t.Fatalf("Full() error = %v; analyzer diagnostics = %q", err, report.RustDiagnostics)
 	}
 	if err := set.Validate(); err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
+	if report.RustWorkspacesNotLoaded != 0 {
+		t.Fatalf("Rust workspaces not loaded = %d; analyzer diagnostics = %q",
+			report.RustWorkspacesNotLoaded, report.RustDiagnostics)
+	}
 	if report.RustSysroot != sysroot.Repository.Name || report.RustSysrootReason != "" {
-		t.Fatalf("report = %+v, want the synthetic repository named", report)
+		t.Fatalf("sysroot = %q (%s), want %q", report.RustSysroot, report.RustSysrootReason, sysroot.Repository.Name)
 	}
 
 	// The synthetic repository is in the set, with no version control
@@ -87,6 +93,21 @@ func TestFullIndexesTheStandardLibraryAsASyntheticProvider(t *testing.T) {
 	}
 	if synthetic.Commit != "" || synthetic.Branch != "" {
 		t.Fatalf("synthetic repository = %#v, want no version control metadata", *synthetic)
+	}
+
+	from := facts.PackageKey(facts.LanguageRust, "user", "stdlib-user")
+	core := facts.PackageKey(facts.LanguageRust, sysroot.Repository.Name, "core")
+	dependencies := map[facts.EdgeKind]bool{}
+	for _, edge := range set.Edges {
+		if edge.SourceKey == from && edge.TargetKey == core {
+			dependencies[edge.Kind] = edge.Confidence == facts.ExactPackageMapped &&
+				edge.Provenance == facts.RustAnalyzerMoniker && edge.EvidenceKey != ""
+		}
+	}
+	for _, kind := range []facts.EdgeKind{facts.PackageDependsOn, facts.ModuleDependsOn} {
+		if !dependencies[kind] {
+			t.Errorf("missing evidenced %s from %s to %s", kind, from, core)
+		}
 	}
 
 	symbols := make(map[string]facts.Symbol, len(set.Symbols))

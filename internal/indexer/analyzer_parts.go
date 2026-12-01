@@ -26,6 +26,7 @@ const (
 	analyzerPartDart       = "dart"
 	analyzerPartJava       = "java"
 	analyzerPartCSharp     = "csharp"
+	analyzerPartMojo       = "mojo"
 	analyzerPartRust       = "rust"
 
 	// analyzerPartUnrecorded stands for an entry written before the parts were

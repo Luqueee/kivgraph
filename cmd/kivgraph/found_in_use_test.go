@@ -302,7 +302,7 @@ func TestIndexOutsideACheckoutWritesNothing(t *testing.T) {
 	}
 	t.Chdir(root)
 	var stdout, stderr bytes.Buffer
-	if code := runIndexProject(nil, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "nothing was written") {
+	if code := runProtectedIndexProject(indexProjectOptions{}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "nothing was written") {
 		t.Fatalf("index = %d, stderr %q, want a refusal that says nothing was written", code, stderr.String())
 	}
 	entries, err := os.ReadDir(root)

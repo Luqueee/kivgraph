@@ -2,6 +2,7 @@ package facts
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/Luqueee/kivgraph/internal/workspace"
@@ -261,6 +262,88 @@ func TestNormalizeSemanticPublishesNoEvidenceWithoutASpan(t *testing.T) {
 	for _, edge := range set.Edges {
 		if edge.Kind == ImportsSymbol && edge.EvidenceKey != "" {
 			t.Fatalf("import edge names evidence %q that does not exist", edge.EvidenceKey)
+		}
+	}
+}
+
+func TestNormalizeSemanticKeepsMojoModuleAndOverloadIdentities(t *testing.T) {
+	repository := workspace.Repository{Name: "mojo-app", Path: "/repos/mojo-app"}
+	payload := SemanticPayload{
+		Version: 1, Language: LanguageMojo, Authoritative: true,
+		Files: []SemanticFile{{Path: "src/choices.mojo"}, {Path: "src/caller.mojo"}},
+		Symbols: []SemanticSymbol{
+			{ID: "choose-int", File: "src/./choices.mojo", Name: "choose", QualifiedName: "choose", Kind: "function", Signature: "fn choose(value: Int)"},
+			{ID: "choose-string", File: "src/choices.mojo", Name: "choose", QualifiedName: "choose", Kind: "function", Signature: "fn choose(value: String)"},
+			{ID: "caller", File: "src/caller.mojo", Name: "choose", QualifiedName: "choose", Kind: "function", Signature: "fn choose(value: Int)"},
+		},
+		References: []SemanticReference{
+			{File: "src/caller.mojo", SourceID: "caller", TargetID: "choose-int", Kind: string(CallsDirect), StartLine: 3, Start: 35, EndLine: 3, End: 41},
+			{File: "src/caller.mojo", SourceID: "caller", TargetID: "choose-string", Kind: string(CallsDirect), StartLine: 4, Start: 48, EndLine: 4, End: 54},
+		},
+	}
+	set, err := NormalizeSemantic(context.Background(), repository, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := make(map[string]string, len(payload.Symbols))
+	for _, symbol := range payload.Symbols {
+		key, err := SemanticTargetKey(LanguageMojo, SemanticTarget{
+			Repository: repository.Name, Package: repository.Name, File: symbol.File,
+			QualifiedName: symbol.QualifiedName, Kind: symbol.Kind, Signature: symbol.Signature,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[symbol.ID] = key
+	}
+	defines := make(map[string]bool)
+	calls := make(map[string]bool)
+	for _, edge := range set.Edges {
+		switch edge.Kind {
+		case Defines:
+			if edge.Confidence != StructuralCertain || edge.Provenance != MojoLSPDefinition {
+				t.Errorf("Mojo definition = %#v", edge)
+			}
+			defines[edge.TargetKey] = true
+		case CallsDirect:
+			if edge.SourceKey != keys["caller"] || edge.Confidence != ExactTypechecked ||
+				edge.Provenance != MojoLSPUse || edge.EvidenceKey == "" {
+				t.Errorf("Mojo call = %#v", edge)
+			}
+			calls[edge.TargetKey] = true
+		}
+	}
+	if len(defines) != 3 || !defines[keys["choose-int"]] || !defines[keys["choose-string"]] || !defines[keys["caller"]] {
+		t.Errorf("definitions = %v, want three distinct provider identities %v", defines, keys)
+	}
+	if len(calls) != 2 || !calls[keys["choose-int"]] || !calls[keys["choose-string"]] {
+		t.Errorf("calls = %v, want a cross-file call to each overload", calls)
+	}
+
+	for i := range payload.Symbols {
+		payload.Symbols[i].Start += 10
+		payload.Symbols[i].End += 10
+	}
+	moved, err := NormalizeSemantic(context.Background(), repository, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, symbol := range moved.Symbols {
+		if !defines[symbol.Key] {
+			t.Errorf("moving the declaration of %s changed its stable key to %s", symbol.Signature, symbol.Key)
+		}
+	}
+}
+
+func TestSemanticTargetKeyRejectsMojoTargetsWithoutARelativeModule(t *testing.T) {
+	target := SemanticTarget{
+		Repository: "mojo-app", Package: "mojo-app",
+		QualifiedName: "choose", Kind: "function", Signature: "fn choose(value: Int)",
+	}
+	for _, file := range []string{"", ".", "/abs/choices.mojo", "../choices.mojo"} {
+		target.File = file
+		if key, err := SemanticTargetKey(LanguageMojo, target); !errors.Is(err, ErrInvalidFacts) {
+			t.Errorf("Mojo target file %q produced key %q, err %v; want ErrInvalidFacts", file, key, err)
 		}
 	}
 }

@@ -1,0 +1,28 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "mojoloader",
+    srcs = [
+        "loader.go",
+        "lsp.go",
+        "source.go",
+    ],
+    importpath = "github.com/Luqueee/kivgraph/internal/mojoloader",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/facts",
+        "//internal/proctree",
+        "//internal/workspace",
+    ],
+)
+
+go_test(
+    name = "mojoloader_test",
+    srcs = ["loader_test.go"],
+    data = ["//:testdata"],
+    embed = [":mojoloader"],
+    deps = [
+        "//internal/facts",
+        "//internal/workspace",
+    ],
+)

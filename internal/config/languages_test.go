@@ -50,11 +50,12 @@ func TestSourceExtensionsAnswersOnceAndInOrder(t *testing.T) {
 // TestHasSourceExtensionAnswersOnThePathItIsGiven covers the predicate the
 // watcher asks once per file, including the case it must refuse.
 func TestHasSourceExtensionAnswersOnThePathItIsGiven(t *testing.T) {
-	set := SourceExtensionSet([]string{"python", "dart"})
+	set := SourceExtensionSet([]string{"python", "dart", "mojo"})
 	for path, want := range map[string]bool{
 		"/repo/src/module.py":   true,
 		"/repo/src/module.pyi":  true,
 		"/repo/lib/widget.DART": true,
+		"/repo/src/kernel.MOJO": true,
 		"/repo/README.md":       false,
 		"/repo/src/main.go":     false,
 		"/repo/src/noextension": false,
@@ -74,6 +75,7 @@ func TestDetectLanguagesUsesSourcesAndManifests(t *testing.T) {
 	for _, path := range []string{
 		"main.go", "web/component.tsx", "scripts/build.js", "src/lib.rs",
 		"python/typing.pyi", "lib/widget.dart", "java/App.java", "src/Program.cs",
+		"mojo/kernel.MOJO",
 		"nested/package.json", "nested/pyproject.toml", "nested/build.gradle.kts",
 		"nested/App.csproj",
 		"node_modules/ignored.py", "vendor/ignored.java", ".kivgraph/ignored.rs",
@@ -85,7 +87,7 @@ func TestDetectLanguagesUsesSourcesAndManifests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DetectLanguages(%q) error = %v", root, err)
 	}
-	want := []string{"go", "typescript", "javascript", "rust", "python", "dart", "java", "csharp"}
+	want := []string{"go", "typescript", "javascript", "rust", "python", "dart", "java", "csharp", "mojo"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("DetectLanguages(%q) = %q, want %q", root, got, want)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/Luqueee/kivgraph/internal/dartloader"
 	"github.com/Luqueee/kivgraph/internal/facts"
 	"github.com/Luqueee/kivgraph/internal/javaloader"
+	"github.com/Luqueee/kivgraph/internal/mojoloader"
 	"github.com/Luqueee/kivgraph/internal/pythonloader"
 	"github.com/Luqueee/kivgraph/internal/workspace"
 )
@@ -41,6 +42,7 @@ var semanticSourceExtensions = map[facts.Language]map[string]bool{
 	facts.LanguageDart:   {".dart": true},
 	facts.LanguageJava:   {".java": true},
 	facts.LanguageCSharp: {".cs": true},
+	facts.LanguageMojo:   {".mojo": true},
 }
 
 // semanticSkippedDirectories are the analyzer and build outputs a source count
@@ -191,6 +193,11 @@ func indexSemantic(ctx context.Context, options FullOptions, unit analysisUnit) 
 			MaximumIndexTime: options.CSharpMaximumIndexTime,
 			SkipRestore:      options.CSharpSkipRestore,
 		})
+	case facts.LanguageMojo:
+		payload, err = mojoloader.Index(ctx, mojoloader.Options{
+			Repository: unit.repository,
+			Command:    options.MojoAnalyzerCommand,
+		})
 	case facts.LanguageDart:
 		payload, err = dartloader.RunWithOptions(ctx, dartloader.Options{
 			Command:             options.DartAnalyzer,
@@ -209,7 +216,9 @@ func indexSemantic(ctx context.Context, options FullOptions, unit analysisUnit) 
 		return analysisResult{}, fmt.Errorf("unsupported semantic language %q", unit.language)
 	}
 	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
+		var lookupError *exec.Error
+		if errors.Is(err, exec.ErrNotFound) ||
+			(unit.language == facts.LanguageMojo && errors.As(err, &lookupError) && errors.Is(err, fs.ErrNotExist)) {
 			return analyzerNotInstalled(unit, err), nil
 		}
 		// The pass itself was cancelled or ran out of time: that is not a
@@ -324,6 +333,9 @@ func resolveSemanticPackageDependencies(set facts.Set) facts.Set {
 func semanticRequestedPackage(language facts.Language, requested string) string {
 	requested = strings.TrimSpace(requested)
 	switch language {
+	case facts.LanguageMojo:
+		// Mojo package names are repository labels, not manifest-backed identities.
+		return ""
 	case facts.LanguageDart:
 		requested = strings.TrimPrefix(requested, "package:")
 		if slash := strings.IndexByte(requested, '/'); slash >= 0 {

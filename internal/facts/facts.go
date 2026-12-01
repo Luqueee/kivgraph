@@ -36,6 +36,8 @@ const (
 	// LanguageCSharp marks facts produced by the SCIP loader over the index
 	// scip-dotnet emits.
 	LanguageCSharp Language = "csharp"
+	// LanguageMojo marks facts produced by the Mojo language server.
+	LanguageMojo Language = "mojo"
 )
 
 // Confidence is the trust level of an edge, as defined by the plan.
@@ -121,6 +123,8 @@ const (
 	// index scip-dotnet produces with Roslyn.
 	CSharpScipDefinition Provenance = "CSHARP_SCIP_DEF"
 	CSharpScipUse        Provenance = "CSHARP_SCIP_USE"
+	MojoLSPDefinition    Provenance = "MOJO_LSP_DEF"
+	MojoLSPUse           Provenance = "MOJO_LSP_USE"
 
 	TreeSitterSyntax Provenance = "TREE_SITTER_SYNTAX"
 	PackageManifest  Provenance = "PACKAGE_MANIFEST"

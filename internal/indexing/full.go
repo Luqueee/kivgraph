@@ -99,6 +99,7 @@ type FullOptions struct {
 	CSharpSkipRestore       bool
 	CSharpTargetDirectory   string
 	CSharpMaximumIndexTime  time.Duration
+	MojoAnalyzerCommand     string
 	WorkingDirectory        string
 	// CacheMode and CacheDirectory configure the fact cache: whether a
 	// unit may be served from the facts a previous pass stored, and where
@@ -201,6 +202,7 @@ func OptionsFromConfig(configuration config.Config) FullOptions {
 		CSharpSkipRestore:                 configuration.CSharp.SkipRestore,
 		CSharpTargetDirectory:             configuration.CSharp.TargetDirectory,
 		CSharpMaximumIndexTime:            time.Duration(configuration.CSharp.MaximumIndexTime),
+		MojoAnalyzerCommand:               configuration.Mojo.AnalyzerCommand,
 		CacheMode:                         indexer.CacheMode(configuration.Indexing.FactCache),
 		CacheDirectory:                    configuration.Indexing.FactCachePath,
 		SourceVerification:                configuration.Indexing.SourceVerification,
@@ -271,6 +273,7 @@ func (options FullOptions) indexerOptions() indexer.FullOptions {
 		CSharpSkipRestore:                 options.CSharpSkipRestore,
 		CSharpTargetDirectory:             options.CSharpTargetDirectory,
 		CSharpMaximumIndexTime:            options.CSharpMaximumIndexTime,
+		MojoAnalyzerCommand:               options.MojoAnalyzerCommand,
 		WorkingDirectory:                  options.WorkingDirectory,
 		CacheMode:                         options.CacheMode,
 		CacheDirectory:                    options.CacheDirectory,
