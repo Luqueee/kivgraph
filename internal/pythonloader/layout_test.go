@@ -308,8 +308,8 @@ func TestFallbackDoesNotChooseBetweenTwoDeclarationsOfOneName(t *testing.T) {
 		"pkg/posix.py":    "def other():\n    return 3\n",
 		"pkg/compat.py": "import sys\n\nif sys.platform == 'win32':\n    from .win import stream\nelse:\n    def stream():\n        return 0\n\n" +
 			"try:\n    from .win import other\nexcept ImportError:\n    from .posix import other\n\n" +
-			// Not contested: the other binding is outside the repository, or
-			// is the same declaration a second time.
+			// An unindexed import can still shadow a local definition. Importing
+			// the same declaration twice, on the other hand, is unambiguous.
 			"try:\n    from os import getcwd\nexcept ImportError:\n    def getcwd():\n        return ''\n\n" +
 			"from .win import stream as again\nfrom .win import stream as again\n\n\n" +
 			"def plain():\n    return 4\n\n\n" +
@@ -325,8 +325,8 @@ func TestFallbackDoesNotChooseBetweenTwoDeclarationsOfOneName(t *testing.T) {
 	}
 	want := map[string]struct{ uses, unresolved []string }{
 		"pkg/compat.py": {
-			[]string{"pkg.compat.getcwd (CALLS_DIRECT)", "pkg.compat.plain (CALLS_DIRECT)", "pkg.win.stream (CALLS_DIRECT)"},
-			[]string{"ImportError", "ImportError", "other", "platform", "stream", "stream", "sys"},
+			[]string{"pkg.compat.plain (CALLS_DIRECT)", "pkg.win.stream (CALLS_DIRECT)"},
+			[]string{"ImportError", "ImportError", "getcwd", "other", "platform", "stream", "stream", "sys"},
 		},
 		"pkg/direct.py": {[]string{"pkg.compat.plain (CALLS_DIRECT)"}, []string{"stream"}},
 		"use.py":        {[]string{"pkg.compat.plain (CALLS_DIRECT)"}, []string{"stream"}},
@@ -337,6 +337,110 @@ func TestFallbackDoesNotChooseBetweenTwoDeclarationsOfOneName(t *testing.T) {
 		}
 		if got := unresolvedNames(payload, file); !reflect.DeepEqual(got, expected.unresolved) {
 			t.Errorf("%s left %q unresolved, want %q", file, got, expected.unresolved)
+		}
+	}
+}
+
+func TestFallbackKeepsImportBindingsInTheirLexicalScope(t *testing.T) {
+	root, repository := writeProject(t, map[string]string{
+		"pkg/__init__.py": "from .a import run as exposed\nfrom . import a\nimport pkg.b as alternate\n",
+		"pkg/a.py":        "def run():\n    return 1\n",
+		"pkg/b.py":        "def run():\n    return 2\n",
+		"consumer.py": `import pkg.a
+import pkg.a as api
+from pkg.a import run as invoke
+import pkg.b as replaced
+replaced = None
+
+def module_reassigned():
+    return replaced.run()
+
+def dotted():
+    return pkg.a.run()
+
+def first():
+    import pkg.a as local
+    from pkg.a import run as picked
+    return local.run(), picked(), invoke()
+
+def second():
+    import pkg.b as local
+    from pkg.b import run as picked
+    return local.run(), picked()
+
+def leak():
+    return local.run(), picked()
+
+def shadow(api, invoke):
+    return api.run(), invoke()
+
+def reassigned():
+    api = None
+    invoke = None
+    return api.run(), invoke()
+
+def local_reassigned():
+    import pkg.a as api
+    from pkg.a import run as invoke
+    api = None
+    invoke = None
+    return api.run(), invoke()
+
+def branches(flag):
+    if flag:
+        import pkg.a as api
+    else:
+        import pkg.b as api
+    return api.run()
+
+def outer():
+    from pkg.b import run as invoke
+    def inner():
+        return invoke()
+    return inner()
+
+def comprehended(values):
+    return [invoke() for invoke in values], invoke()
+`,
+		"public.py": `from consumer import local, picked
+from pkg import a, alternate, exposed
+
+def run():
+    return local.run(), picked(), exposed(), a.run(), alternate.run()
+`,
+	})
+	payload, err := Run(context.Background(), "missing-scippython", "python3", repository, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string][]string{}
+	for _, ref := range payload.References {
+		if (ref.File == "consumer.py" || ref.File == "public.py") && ref.Kind == "CALLS_DIRECT" {
+			source, target := strings.Split(ref.SourceID, "\x00")[1], strings.Split(ref.TargetID, "\x00")[1]
+			calls[source] = append(calls[source], target)
+		}
+	}
+	for _, targets := range calls {
+		sort.Strings(targets)
+	}
+	want := map[string][]string{
+		"consumer.comprehended": {"pkg.a.run"},
+		"consumer.dotted":       {"pkg.a.run"},
+		"consumer.first":        {"pkg.a.run", "pkg.a.run", "pkg.a.run"},
+		"consumer.outer":        {"consumer.outer.inner"},
+		"consumer.outer.inner":  {"pkg.b.run"},
+		"consumer.second":       {"pkg.b.run", "pkg.b.run"},
+		"public.run":            {"pkg.a.run", "pkg.a.run", "pkg.b.run"},
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls by source = %v, want %v", calls, want)
+	}
+	for file, want := range map[string][]string{
+		"consumer.py": {"api", "api", "api", "api", "flag", "invoke", "invoke", "invoke", "invoke", "local", "picked", "replaced", "run", "run", "run", "run", "run", "run", "values"},
+		"public.py":   {"local", "picked", "run"},
+	} {
+		if got := unresolvedNames(payload, file); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s left %q unresolved, want %q", file, got, want)
 		}
 	}
 }

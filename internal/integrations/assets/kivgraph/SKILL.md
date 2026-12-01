@@ -287,6 +287,29 @@ Report the reason rather than concluding that coverage is broken:
 - `PYTHON_ANALYZER_UNAVAILABLE`: exact Python mode was requested but the
   configured Pyright-compatible server or semantic producer was unavailable;
   switch to fallback mode only when candidate facts are acceptable.
+- In exact Python mode, `LOCAL_BINDING_NOT_INDEXED` means every definition
+  returned by the analyzer is a deliberately omitted binding, such as a
+  parameter. A call through that parameter does not identify a callee.
+  `LOCAL_TARGET_NOT_INDEXED` means the analyzer navigated inside indexed
+  source but the producer cannot establish a published target or prove all
+  destinations are omitted bindings. Investigate these sites before changing
+  coverage. `AMBIGUOUS_DEFINITION` means the alternatives did not establish
+  one target; do not select the first or count this as an exact reference.
+  `EXTERNAL_DEFINITION` means the analyzer located a definition outside the
+  indexed sources (including a verified overload family). Unlike
+  `NAME_NOT_RESOLVED`, this gives a provider location. It is not an edge to
+  a published symbol; do not count it as an internal caller or dependency.
+- `PYTEST_FIXTURE_LOCAL_DEFINITION` and `PYTEST_FIXTURE_EXTERNAL_DEFINITION`
+  identify where Pyright navigates after supplying a statically selected
+  pytest fixture's type. The original source did not establish the target
+  on its own. Use the location to investigate; neither reason is an
+  `EXACT_TYPECHECKED` edge or proof of a particular runtime dispatch.
+- `TESTINFRA_EXTERNAL_DEFINITION` identifies a provider declaration reached
+  through the Testinfra host contract. It does not select a guest-specific
+  implementation of a dynamic module such as `host.package`.
+- `LOCAL_CONSTRUCTION_DEFINITION` points to a published member when static
+  evidence connects the receiver to its construction in indexed source.
+  Like fixture diagnostics, this is a navigation aid, not an exact call edge.
 
 A repository registered as TypeScript that declares no named package with a
 project contributes nothing to the graph; a `package.json` beside loose

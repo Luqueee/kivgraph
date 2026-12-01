@@ -38,26 +38,7 @@ def point(node, starts, text):
 # unresolved row -- and a declaration used only that way was answered as used by
 # nobody, with a verdict of COMPLETE.
 def is_quoted_annotation(node):
-    if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
-        return False
-    child, parent = node, getattr(node, "parent", None)
-    while isinstance(parent, (ast.Subscript, ast.Tuple, ast.List, ast.BinOp)):
-        if isinstance(parent, ast.Subscript):
-            head = parent.value
-            name = head.id if isinstance(head, ast.Name) else getattr(head, "attr", "")
-            # The strings of `Literal["a"]` are values and those of
-            # `Annotated[T, "note"]` are metadata; neither names anything.
-            if name in {"Literal", "Annotated"}:
-                return False
-        child, parent = parent, getattr(parent, "parent", None)
-    if isinstance(parent, (ast.arg, ast.AnnAssign)) and parent.annotation is child:
-        return True
-    if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)) and parent.returns is child:
-        return True
-    if isinstance(parent, ast.Call) and child is node and parent.args and parent.args[0] is node:
-        callee = parent.func
-        return (callee.id if isinstance(callee, ast.Name) else getattr(callee, "attr", "")) == "cast"
-    return False
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and is_type_position(node)
 
 
 # quoted_names yields the names a quoted annotation uses, with where each one is
@@ -75,10 +56,16 @@ def quoted_names(node, text, start):
     except SyntaxError:
         return
     for inner in ast.walk(tree):
-        if isinstance(inner, ast.Name):
-            yield inner.id, start + 1 + inner.col_offset, False
-        elif isinstance(inner, ast.Attribute):
-            yield inner.attr, start + 1 + inner.end_col_offset - len(inner.attr), True
+        for child in ast.iter_child_nodes(inner):
+            child.parent = inner
+        if isinstance(inner, (ast.Name, ast.Attribute)):
+            kind = "TYPE_USES" if is_type_position(inner) else "REFERENCES"
+            if isinstance(inner, ast.Name):
+                yield inner.id, start + 1 + inner.col_offset, False, kind
+            else:
+                yield inner.attr, start + 1 + inner.end_col_offset - len(inner.attr), True, kind
+        elif is_quoted_annotation(inner):
+            yield from quoted_names(inner, text, start + 1 + inner.col_offset)
 
 
 def span(text, start, length):
@@ -213,6 +200,37 @@ def source_files(root):
     return sorted(found)
 
 
+FUNCTION_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+COMPREHENSION_SCOPES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def scope_at(node):
+    while (parent := getattr(node, "parent", None)) is not None:
+        if isinstance(parent, ast.Module):
+            return parent
+        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if isinstance(node, ast.stmt):
+                return parent
+        elif isinstance(parent, ast.Lambda) and node is parent.body:
+            return parent
+        elif isinstance(parent, COMPREHENSION_SCOPES):
+            return parent
+        elif isinstance(parent, ast.comprehension) and node is parent.iter:
+            comprehension = parent.parent
+            if parent is comprehension.generators[0]:
+                node = comprehension
+                continue
+        node = parent
+    return None
+
+
+def outer_scope(scope):
+    parent = scope_at(scope)
+    while isinstance(parent, ast.ClassDef):
+        parent = scope_at(parent)
+    return parent
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", required=True)
@@ -235,7 +253,10 @@ def main():
     parsed = {}
     payload_files = []
     symbols = []
-    symbol_by_module_name = {}
+    modules = {}
+    module_of_id = {}
+    module_by_file = {}
+    declarations = {}
     tree_by_path = {}
     for path in paths:
         relative = path.relative_to(root).as_posix()
@@ -258,7 +279,9 @@ def main():
                          "signature": "module " + module}
         module_symbol.update(point(tree, offsets(text), text))
         symbols.append(module_symbol)
-        symbol_by_module_name[(module, "__module__")] = module_id
+        modules[module] = (None, None) if module in modules else (module_id, tree)
+        module_of_id[module_id] = module
+        module_by_file[relative] = module_id
 
     for path, (text, tree, error) in parsed.items():
         if tree is None:
@@ -291,7 +314,7 @@ def main():
                           "signature": f"{kind} {qualified}"}
                 symbol.update(point(node, starts, text))
                 symbols.append(symbol)
-                symbol_by_module_name[(module, qualified[len(module) + 1:])] = symbol_id
+                declarations[target if kind == "variable" else node] = symbol_id
                 next_prefix = qualified
                 next_class = symbol_id if isinstance(node, ast.ClassDef) else None
             for child in ast.iter_child_nodes(node):
@@ -302,21 +325,16 @@ def main():
     # A module is also reachable by its package name, which is the one an import
     # outside the package writes. A name two modules would claim, or one that is
     # already some module's own, is left out: this worker does not choose.
-    aliases = {}
+    claimed = {}
     for path in tree_by_path:
         alias = package_name(root, path)
         if alias:
-            aliases[module_name(root, path)] = alias
-    claimed = {}
-    for alias in aliases.values():
-        claimed[alias] = claimed.get(alias, 0) + 1
-    aliases = {module: alias for module, alias in aliases.items()
-               if claimed[alias] == 1 and (alias, "__module__") not in symbol_by_module_name}
-    module_of_id = {symbol_id: module for (module, name), symbol_id in symbol_by_module_name.items()
-                    if name == "__module__"}
-    for (module, name), symbol_id in list(symbol_by_module_name.items()):
-        if module in aliases:
-            symbol_by_module_name.setdefault((aliases[module], name), symbol_id)
+            claimed[alias] = (None, None) if alias in claimed else modules[module_name(root, path)]
+    for alias, provider in claimed.items():
+        modules.setdefault(alias, provider)
+
+    def module_target(module):
+        return modules.get(module, (None, None))[0]
 
     def import_base(module, path, node):
         base = node.module or ""
@@ -329,62 +347,134 @@ def main():
         prefix = prefix[:len(prefix) - up] if up else prefix
         return ".".join(prefix + ([base] if base else []))
 
-    # What a module makes available without declaring it: `from .core import
-    # Command` in `__init__` is why `click.Command` exists. Followed until
-    # nothing new resolves, because a package re-exports what its subpackages
-    # re-export.
-    exports = {}
+    def import_names(module, path, node):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.partition(".")[0]
+                bound_module = alias.name if alias.asname else local
+                target = module_target(bound_module) if module_target(alias.name) else None
+                yield local, alias.name, local, target
+        else:
+            base = import_base(module, path, node)
+            for alias in node.names:
+                yield alias.asname or alias.name, base, alias.name, (base, alias.name)
 
-    # A name one module binds to two declarations: an import under a platform
-    # test and a `def` in the other branch, or two imports under `try`. Which
-    # one a use means is decided when the program runs, and this worker does
-    # not choose. It attributed every use to one of them, and the other was
-    # answered as used by nobody, COMPLETE.
-    contested = set()
+    bindings = {}
+    directives = {}
+    pattern_names = {getattr(ast, kind, None): attr for kind, attr in (
+        ("MatchAs", "name"), ("MatchStar", "name"), ("MatchMapping", "rest"))}
 
-    def lookup(module, name):
-        if (module, name) in contested:
-            return None
-        return (symbol_by_module_name.get((module, name)) or exports.get((module, name)) or
-                symbol_by_module_name.get((module + "." + name, "__module__")))
+    def bind(scope, name, target):
+        bindings.setdefault(scope, {}).setdefault(name, set()).add(target)
 
-    imported = []
     for path, tree in tree_by_path.items():
         module = module_name(root, path)
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                base = import_base(module, path, node)
-                imported.extend((module, base, alias.name, alias.asname or alias.name) for alias in node.names)
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                scope = scope_at(node)
+                for local, _, _, target in import_names(module, path, node):
+                    bind(scope, local, target)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                bind(scope_at(node), node.name, declarations[node])
+            elif isinstance(node, ast.arg):
+                bind(node.parent.parent, node.arg, None)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                scope = scope_at(node)
+                if isinstance(node.parent, ast.NamedExpr):
+                    while isinstance(scope, COMPREHENSION_SCOPES):
+                        scope = outer_scope(scope)
+                bind(scope, node.id, declarations.get(node))
+            elif isinstance(node, (ast.Global, ast.Nonlocal)):
+                for name in node.names:
+                    directives[(scope_at(node), name)] = tree if isinstance(node, ast.Global) else None
+            elif isinstance(node, ast.ExceptHandler) and node.name:
+                bind(scope_at(node), node.name, None)
+            elif type(node) in pattern_names:
+                name = getattr(node, pattern_names[type(node)])
+                if name:
+                    bind(scope_at(node), name, None)
 
-    def follow_imports():
-        for _ in range(16):
-            progressed = False
-            for module, base, name, local in imported:
-                if (module, local) in symbol_by_module_name or (module, local) in exports or (module, local) in contested:
+    for (scope, name), target_scope in directives.items():
+        if target_scope is None:
+            parent = outer_scope(scope)
+            while parent is not None:
+                if isinstance(parent, FUNCTION_SCOPES) and name in bindings.get(parent, {}) and (parent, name) not in directives:
+                    target_scope = parent
+                    break
+                parent = outer_scope(parent)
+            directives[(scope, name)] = target_scope
+        if target_scope is not None and target_scope is not scope and name in bindings.get(scope, {}):
+            # A write here may replace the outer value at runtime, but cannot
+            # statically provide an export or a value for other scopes.
+            bind(target_scope, name, None)
+
+    def provider(module, name):
+        if module in modules:
+            _, scope = modules[module]
+            if scope is None:
+                return None
+            local = bindings.get(scope, {})
+            if name in local or "*" in local:
+                return (scope, name)
+        return module_target(module + "." + name)
+
+    resolved_bindings = {}
+
+    def resolve(target):
+        if not isinstance(target, tuple):
+            return target
+        if target in resolved_bindings:
+            return resolved_bindings[target]
+        # Walk re-exports without recursion or a depth limit. A dependency
+        # still being visited is unresolved, so cycles never choose a target.
+        pending = [(target, None)]
+        while pending:
+            key, options = pending.pop()
+            if options is not None:
+                choices = {resolved_bindings[option] if isinstance(option, tuple) else option for option in options}
+                if len(choices) == 1:
+                    resolved_bindings[key] = choices.pop()
+            elif key not in resolved_bindings:
+                resolved_bindings[key] = None
+                scope, name = key
+                local = bindings[scope]
+                if "*" in local:
                     continue
-                target = lookup(base, name)
-                if target:
-                    exports[(module, local)] = target
-                    if module in aliases:
-                        exports.setdefault((aliases[module], local), target)
-                    progressed = True
-            if not progressed:
-                break
+                options = set()
+                for binding in local[name]:
+                    if not isinstance(binding, tuple):
+                        options.add(binding)
+                        continue
+                    dependency = provider(*binding)
+                    # `from . import child` in a package can load its submodule.
+                    options.add(module_target(".".join(binding)) if dependency == key else dependency)
+                pending.append((key, options))
+                pending.extend((option, None) for option in options
+                               if isinstance(option, tuple) and option not in resolved_bindings)
+        return resolved_bindings[target]
 
-    follow_imports()
-    bound = {}
-    for module, base, name, local in imported:
-        targets = bound.setdefault((module, local), {symbol_by_module_name.get((module, local))})
-        targets.add(lookup(base, name))
-    for (module, local), targets in bound.items():
-        if len(targets - {None}) > 1:
-            contested.add((module, local))
-            if module in aliases:
-                contested.add((aliases[module], local))
-    if contested:
-        # What was re-exported through a contested name is not known either.
-        exports.clear()
-        follow_imports()
+    def named(node, name):
+        scope = scope_at(node)
+        while scope is not None:
+            scope = directives.get((scope, name), scope)
+            if scope is None:
+                break
+            local = bindings.get(scope, {})
+            if name in local or "*" in local:
+                # shortcut: no control-flow analysis; require agreement among
+                # the lexical bindings until the fallback can track reaching writes.
+                return resolve((scope, name))
+            scope = outer_scope(scope)
+        return None
+
+    def module_member(node):
+        if isinstance(node, ast.Name):
+            return named(node, node.id)
+        if isinstance(node, ast.Attribute):
+            owner = module_member(node.value)
+            if owner in module_of_id:
+                return resolve(provider(module_of_id[owner], node.attr))
+        return None
 
     # A dynamic module can assign the same name more than once. The canonical
     # graph has one DEFINES edge per durable symbol, so retain the first
@@ -396,22 +486,12 @@ def main():
     symbols = list(unique_symbols.values())
     symbols_by_id = {symbol["id"]: symbol for symbol in symbols}
     function_symbol_ids = {symbol["id"] for symbol in symbols if symbol["kind"] in {"function", "method"}}
-    symbols_by_short = {}
-    for symbol in symbols:
-        module = symbol["qualifiedName"].split(".")
-        symbols_by_short.setdefault((".".join(module[:-1]), symbol["name"]), []).append(symbol)
-
-    def named(module, name, bindings):
-        if (module, name) in contested:
-            return None
-        candidates = symbols_by_short.get((module, name), [])
-        return bindings.get(name) or (candidates[0]["id"] if len(candidates) == 1 else None)
 
     def source_symbol(path, offset):
         candidates = [symbol for symbol in symbols
                       if symbol["file"] == path and symbol.get("start", 0) <= offset <= symbol.get("end", 0)]
         if not candidates:
-            return symbol_by_module_name.get((module_name(root, root / path), "__module__"), "")
+            return module_by_file.get(path, "")
         candidates.sort(key=lambda symbol: (symbol.get("end", 0) - symbol.get("start", 0), symbol["qualifiedName"]))
         return candidates[0]["id"]
 
@@ -425,32 +505,19 @@ def main():
             continue
         module = module_name(root, path)
         starts = offsets(text)
-        local_bindings = {}
         base_nodes = set()
         for candidate in ast.walk(tree):
             if isinstance(candidate, ast.ClassDef):
                 base_nodes.update(id(base) for base in candidate.bases)
         for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    local = alias.asname or alias.name.split(".")[0]
-                    target = symbol_by_module_name.get((alias.name, "__module__"))
-                    imports.append({"file": relative, "requestedPackage": alias.name, "requestedSymbol": local,
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                for _, base, requested, _ in import_names(module, path, node):
+                    target = module_target(base) if isinstance(node, ast.Import) else resolve(provider(base, requested))
+                    imports.append({"file": relative, "requestedPackage": base, "requestedSymbol": requested,
                                     "targetId": target or "", **point(node, starts, text)})
-                    if target:
-                        local_bindings[local] = target
-            elif isinstance(node, ast.ImportFrom):
-                base = import_base(module, path, node)
-                for alias in node.names:
-                    local = alias.asname or alias.name
-                    target = lookup(base, alias.name)
-                    imports.append({"file": relative, "requestedPackage": base, "requestedSymbol": alias.name,
-                                    "targetId": target or "", **point(node, starts, text)})
-                    if target:
-                        local_bindings[local] = target
             elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
                 source_id = source_symbol(relative, getattr(node, "col_offset", 0) + starts[getattr(node, "lineno", 1) - 1])
-                target = named(module, node.id, local_bindings)
+                target = named(node, node.id)
                 if not target:
                     unresolved.append({"file": relative, "sourceId": source_id, "requestedSymbol": node.id,
                                        "reason": "NAME_NOT_RESOLVED", **point(node, starts, text)})
@@ -466,7 +533,9 @@ def main():
                     kind = "TYPE_USES"
                 elif isinstance(parent, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
                     kind = "ASSIGNS_FUNCTION" if target in function_symbol_ids else "REFERENCES"
-                elif isinstance(parent, ast.Call) and node in parent.args:
+                elif (isinstance(parent, ast.Call) and node in parent.args or
+                      isinstance(parent, ast.keyword) and parent.arg is not None and
+                      isinstance(getattr(parent, "parent", None), ast.Call)):
                     kind = "PASSES_AS_CALLBACK" if target in function_symbol_ids else "REFERENCES"
                 else:
                     kind = "REFERENCES"
@@ -479,31 +548,36 @@ def main():
                 # as used by nobody, and the answer said COMPLETE.
                 end = point(node, starts, text)["end"]
                 occurrence = span(text, end - len(node.attr), len(node.attr))
-                # The one member it can name: `module.member`, where the module
-                # is one this file imported. That is reading an import, which
-                # is what the worker does, and not inferring a type.
-                owner = local_bindings.get(node.value.id) if isinstance(node.value, ast.Name) else None
-                target = lookup(module_of_id[owner], node.attr) if owner in module_of_id else None
+                target = module_member(node)
                 if target:
                     parent = getattr(node, "parent", None)
-                    kind = "CALLS_DIRECT" if isinstance(parent, ast.Call) and parent.func is node else (
-                        "TYPE_USES" if is_type_position(node) else "REFERENCES")
+                    if isinstance(parent, ast.Call) and parent.func is node:
+                        kind = "CALLS_DIRECT"
+                    elif is_type_position(node):
+                        kind = "TYPE_USES"
+                    elif target in function_symbol_ids and (
+                            isinstance(parent, ast.Call) and node in parent.args or
+                            isinstance(parent, ast.keyword) and parent.arg is not None and
+                            isinstance(getattr(parent, "parent", None), ast.Call)):
+                        kind = "PASSES_AS_CALLBACK"
+                    else:
+                        kind = "REFERENCES"
                     references.append({"file": relative, "sourceId": source_symbol(relative, occurrence["start"]),
                                        "targetId": target, "kind": kind, **occurrence, "text": node.attr})
                     continue
                 unresolved.append({"file": relative, "sourceId": source_symbol(relative, occurrence["start"]),
                                    "requestedSymbol": node.attr, "reason": "NAME_NOT_RESOLVED", **occurrence})
             elif is_quoted_annotation(node):
-                for name, offset, member in quoted_names(node, text, point(node, starts, text)["start"]):
+                for name, offset, member, kind in quoted_names(node, text, point(node, starts, text)["start"]):
                     occurrence = span(text, offset, len(name))
                     source_id = source_symbol(relative, offset)
-                    target = None if member else named(module, name, local_bindings)
+                    target = None if member else named(node, name)
                     if not target:
                         unresolved.append({"file": relative, "sourceId": source_id, "requestedSymbol": name,
                                            "reason": "NAME_NOT_RESOLVED", **occurrence})
                         continue
                     references.append({"file": relative, "sourceId": source_id, "targetId": target,
-                                       "kind": "TYPE_USES", **occurrence, "text": name})
+                                       "kind": kind, **occurrence, "text": name})
 
     # Keep a source-text fallback for call expressions whose AST parent is a
     # selector or a wrapped expression.
@@ -528,15 +602,29 @@ def text_at(parsed, relative, root, offset):
 
 
 def is_type_position(node):
-    parent = getattr(node, "parent", None)
-    if isinstance(parent, (ast.AnnAssign, ast.arg)) and getattr(parent, "annotation", None) is node:
+    part = child = node
+    parent = getattr(child, "parent", None)
+    while isinstance(parent, (ast.Attribute, ast.Subscript, ast.Tuple, ast.List, ast.BinOp)):
+        if isinstance(parent, ast.Subscript) and child is parent.slice:
+            head = parent.value
+            name = head.id if isinstance(head, ast.Name) else getattr(head, "attr", "")
+            # Literal has only values; Annotated has a type followed by metadata.
+            if name == "Literal" or (
+                    name == "Annotated" and isinstance(child, ast.Tuple) and
+                    (not child.elts or part is not child.elts[0])):
+                return False
+        part, child, parent = child, parent, getattr(parent, "parent", None)
+    if isinstance(parent, ast.Expression):
         return True
-    if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
-        getattr(parent, "returns", None) is node or any(getattr(arg, "annotation", None) is node for arg in parent.args.args)
-    ):
-        return True
-    if isinstance(parent, ast.ClassDef) and node in parent.bases:
-        return True
+    if isinstance(parent, (ast.arg, ast.AnnAssign)):
+        return parent.annotation is child
+    if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return parent.returns is child
+    if isinstance(parent, ast.ClassDef):
+        return child in parent.bases
+    if isinstance(parent, ast.Call) and parent.args and parent.args[0] is child:
+        callee = parent.func
+        return (callee.id if isinstance(callee, ast.Name) else getattr(callee, "attr", "")) == "cast"
     return False
 
 
