@@ -62,7 +62,7 @@ func runServer(ctx context.Context, executable, root string, analyze func(*clien
 	}
 	relative, err := filepath.Rel(realRoot, temp)
 	if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("Mojo analyzer temporary directory %q is inside repository %q", temp, root)
+		return fmt.Errorf("mojo analyzer temporary directory %q is inside repository %q", temp, root)
 	}
 	dir, err := os.MkdirTemp(temp, "kivgraph-mojo-lsp-")
 	if err != nil {
@@ -127,7 +127,7 @@ func (c *client) notify(method string, params any) error {
 
 func (c *client) call(method string, params, result any) error {
 	if err := c.request(method, params, result); err != nil {
-		return fmt.Errorf("Mojo LSP %s: %w", method, err)
+		return fmt.Errorf("mojo LSP %s: %w", method, err)
 	}
 	return nil
 }

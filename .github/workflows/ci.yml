@@ -743,7 +743,10 @@ jobs:
           "$bundle" init --repository kivgraph="$PWD" --languages go,typescript
           # setup-go reads ".go: " as a compiler diagnostic even without a line number.
           "$bundle" doctor | sed 's/^toolchain\.go: PASS/toolchain.go PASS/'
-          "$bundle" index --full --json | tee "$RUNNER_TEMP/index.json" | tail -1
+          sudo -E systemd-run --scope --quiet --uid="$(id -u)" \
+            -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill \
+            env "PATH=$PATH" "HOME=$HOME" "GOMODCACHE=$GOMODCACHE" "GOPATH=$GOPATH" \
+            "$bundle" index --full --json | tee "$RUNNER_TEMP/index.json" | tail -1
 
           # The graph has to be worth serving: below this the pass loaded almost
           # nothing and every query after it would answer about an empty corpus.
@@ -779,7 +782,10 @@ jobs:
           # The reason a module did not load only travels on the human
           # path -- index.go.not_read, one line per module -- so the pass
           # runs again without --json to say what it could not read.
-          "$bundle" index --full 2>&1 | grep -E 'index\.go' | head -30
+          sudo -E systemd-run --scope --quiet --uid="$(id -u)" \
+            -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill \
+            env "PATH=$PATH" "HOME=$HOME" "GOMODCACHE=$GOMODCACHE" "GOPATH=$GOPATH" \
+            "$bundle" index --full 2>&1 | grep -E 'index\.go' | head -30
 
       - name: Prove every tool answers about the graph it just built
         shell: bash
@@ -806,7 +812,10 @@ jobs:
               echo "::notice::$corpus has no baseline yet; record one with the recapture procedure"
               continue
             fi
-            go run ./benchmarks/mcp-token-cost/prepare \
+            sudo -E systemd-run --scope --quiet --uid="$(id -u)" \
+              -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill \
+              env "PATH=$PATH" "HOME=$HOME" \
+              go run ./benchmarks/mcp-token-cost/prepare \
               --corpus "$corpus" \
               --server "$PWD/dist/kivgraph-linux-amd64/bin/kivgraph" \
               --state "$RUNNER_TEMP/corpora" \

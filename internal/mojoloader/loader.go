@@ -49,7 +49,7 @@ func Index(ctx context.Context, options Options) (facts.SemanticPayload, error) 
 		root = repository.Path
 	}
 	if root == "" {
-		return facts.SemanticPayload{}, fmt.Errorf("Mojo repository %q has no root", repository.Name)
+		return facts.SemanticPayload{}, fmt.Errorf("mojo repository %q has no root", repository.Name)
 	}
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -138,7 +138,7 @@ func observe(ctx context.Context, c *client, root string, paths []string, payloa
 	}
 	tokenTypes := initialized.Capabilities.SemanticTokensProvider.Legend.TokenTypes
 	if len(tokenTypes) == 0 {
-		return fmt.Errorf("Mojo LSP did not advertise semantic tokens")
+		return fmt.Errorf("mojo LSP did not advertise semantic tokens")
 	}
 	payload.AnalyzerVersion = initialized.ServerInfo.Version
 	if err := c.notify("initialized", map[string]any{}); err != nil {
@@ -155,7 +155,7 @@ func observe(ctx context.Context, c *client, root string, paths []string, payloa
 			return err
 		}
 		if !utf8.Valid(data) {
-			return fmt.Errorf("Mojo source %q is not UTF-8", path)
+			return fmt.Errorf("mojo source %q is not UTF-8", path)
 		}
 		relative, err := filepath.Rel(root, path)
 		if err != nil {
