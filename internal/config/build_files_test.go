@@ -7,6 +7,11 @@ func TestIsBuildConfigurationFileRecognisesSupportedNames(t *testing.T) {
 		"NuGet.config":       true,
 		"packages.config":    true,
 		"pyrightconfig.json": true,
+		"tests/pytest.ini":   true,
+		".pytest.ini":        true,
+		"pytest.toml":        true,
+		".pytest.toml":       true,
+		"tox.ini":            true,
 		"app.config":         false,
 		"web.config":         false,
 	} {

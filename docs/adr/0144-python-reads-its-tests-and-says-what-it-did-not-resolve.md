@@ -147,5 +147,44 @@ Not contested, and unchanged: a name imported from outside the repository and
 also declared (`try: from tomllib import loads` / `except: def loads`) goes to
 the local declaration, the only one the graph has; the same declaration
 imported twice; two declarations of one name and kind in one module, which are
-one symbol. Bindings are still read per file and not per scope. The exact mode
-had no such miss and is untouched.
+one symbol.
+
+## Amendment: scope, calls and evidence
+
+The fallback no longer treats an import inside a function as a module export.
+Two functions can use the same local alias for different imports; reading the
+functions in the opposite order must not change either target. A local binding
+that shadows an import is not evidence that the imported function was called.
+
+In exact mode, enclosure identifies the *caller*, not the *callee*. When
+Pyright navigates to a captured parameter that the graph does not publish,
+the call is unresolved, not a call to the function that owns the parameter.
+A recursive call to a published function, in contrast, is `CALLS_DIRECT`
+with the same source and target and evidence at the call site.
+
+A named callback argument such as `dispatch(cb=handler)` is a callback use
+just like `dispatch(handler)`. In `Annotated[T, metadata]`, only the first
+argument is a type. A string used as metadata or as a `Literal` value does
+not become a type reference because it happens to spell a symbol name.
+
+Exact-mode offsets must select the original bytes, including CRLF line
+endings. Resolving the right name at the right LSP line and column is not
+sufficient if its byte range selects a different part of the source.
+
+In exact mode, distinguish a use for which Pyright returned no location
+(`NAME_NOT_RESOLVED`) from one it navigated to in an external package
+(`EXTERNAL_DEFINITION`). Multiple locations do not identify one definition
+unless the analyzer confirms that they belong together. Neither an external
+definition nor an ambiguous one is a reference to a symbol of this repository.
+
+A class call in the runtime branch of `if TYPE_CHECKING` can lack a forward
+definition even when Pyright lists that use among the class's references.
+The exact producer can recover the call when it corroborates the local
+declaration and the exact use-site range, not from the class name alone.
+
+When a project uses `[tool.basedpyright]` to set both `venvPath` and `venv`,
+the bundled adapter for standard Pyright can read the environment's library
+paths. A native `pyrightconfig.json` or `[tool.pyright]` takes precedence.
+Pyright may follow literal paths listed in `.pth` files. Discovering these
+libraries does not run the environment's interpreter, execute `.pth` import
+lines or change the project's files.

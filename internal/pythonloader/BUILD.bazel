@@ -2,28 +2,48 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "pythonloader",
-    srcs = ["loader.go"],
+    srcs = [
+        "exclusions.go",
+        "loader.go",
+    ],
     importpath = "github.com/Luqueee/kivgraph/internal/pythonloader",
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/config",
         "//internal/facts",
+        "//internal/proctree",
         "//internal/toolchain",
         "//internal/workspace",
+        "@com_github_burntsushi_toml//:toml",
     ],
 )
 
 go_test(
     name = "pythonloader_test",
     srcs = [
+        "annotation_edges_test.go",
+        "external_definitions_test.go",
+        "failure_unix_test.go",
+        "layout_test.go",
         "loader_test.go",
+        "local_class_members_test.go",
+        "local_construction_test.go",
+        "occurrences_test.go",
         "provider_test.go",
+        "pyright_venv_test.go",
+        "pytest_fixture_test.go",
+        "pytest_selection_test.go",
+        "testinfra_contract_test.go",
+        "type_checking_calls_test.go",
     ],
     data = ["//:project_files"],
     embed = [":pythonloader"],
     deps = [
         "//internal/executable",
         "//internal/facts",
+        "//internal/testpath",
+        "//internal/testsupport",
+        "//internal/toolchain",
         "//internal/workspace",
     ],
 )

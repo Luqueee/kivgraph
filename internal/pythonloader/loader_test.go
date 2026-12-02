@@ -79,7 +79,7 @@ func TestResolveCommandUnquotesAnalyzerPathWithSpaces(t *testing.T) {
 	}
 	for name, command := range commands {
 		t.Run(name, func(t *testing.T) {
-			args, executable, fallback, err := resolveCommand(command, python, workingDirectory)
+			args, executable, fallback, err := resolveCommand(command, python, workingDirectory, "")
 			if err != nil {
 				t.Fatalf("resolveCommand(%q) error = %v", command, err)
 			}
@@ -113,7 +113,7 @@ func TestResolveCommandPreservesLegacyUnquotedApostrophe(t *testing.T) {
 	if got := ProducerFile("unused", command, "exact", python, workingDirectory); got != adapter {
 		t.Fatalf("ProducerFile(command=%q) = %q, want adapter %q", command, got, adapter)
 	}
-	args, executable, fallback, err := resolveCommand(command, python, workingDirectory)
+	args, executable, fallback, err := resolveCommand(command, python, workingDirectory, "")
 	if err != nil {
 		t.Fatalf("resolveCommand(%q) error = %v", command, err)
 	}

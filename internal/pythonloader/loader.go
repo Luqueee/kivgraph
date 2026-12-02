@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/BurntSushi/toml"
 	"github.com/Luqueee/kivgraph/internal/config"
 	"github.com/Luqueee/kivgraph/internal/facts"
 	"github.com/Luqueee/kivgraph/internal/proctree"
@@ -67,7 +68,7 @@ func RunWithOptions(ctx context.Context, options Options, repository workspace.R
 	if exact {
 		command = options.AnalyzerCommand
 	}
-	args, executable, fallback, err := resolveCommand(command, options.PythonPath, workingDirectory)
+	args, executable, fallback, err := resolveCommand(command, options.PythonPath, workingDirectory, root)
 	if err != nil {
 		return facts.SemanticPayload{}, err
 	}
@@ -106,7 +107,7 @@ func RunWithOptions(ctx context.Context, options Options, repository workspace.R
 	return withoutExcluded(payload, root, repository.Exclusions)
 }
 
-func resolveCommand(command, pythonPath, workingDirectory string) ([]string, string, bool, error) {
+func resolveCommand(command, pythonPath, workingDirectory, root string) ([]string, string, bool, error) {
 	fields, err := toolchain.SplitCommandLine(command)
 	if err != nil {
 		// Preserve the historical whitespace-based behavior for malformed or
@@ -133,7 +134,11 @@ func resolveCommand(command, pythonPath, workingDirectory string) ([]string, str
 		if _, err := os.Stat(script); err != nil {
 			return nil, "", false, fmt.Errorf("missing Python Pyright adapter: %s", script)
 		}
-		return append([]string{script}, fields[1:]...), python, false, nil
+		args := append([]string{script}, fields[1:]...)
+		if root != "" && !filepath.IsAbs(root) {
+			root = filepath.Join(workingDirectory, root)
+		}
+		return append(args, basedPyrightVenvArgs(root)...), python, false, nil
 	}
 	if len(fields) > 0 {
 		if resolved, err := exec.LookPath(fields[0]); err == nil {
@@ -163,6 +168,42 @@ func resolveCommand(command, pythonPath, workingDirectory string) ([]string, str
 	return []string{script}, python, true, nil
 }
 
+func basedPyrightVenvArgs(root string) []string {
+	if root == "" {
+		return nil
+	}
+	// Any native configuration takes precedence, even if it is unreadable.
+	if _, err := os.Lstat(filepath.Join(root, "pyrightconfig.json")); !os.IsNotExist(err) {
+		return nil
+	}
+	path := filepath.Join(root, "pyproject.toml")
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	var project struct {
+		Tool map[string]toml.Primitive
+	}
+	metadata, err := toml.DecodeFile(path, &project)
+	if err != nil {
+		return nil
+	}
+	if _, native := project.Tool["pyright"]; native {
+		return nil
+	}
+	based, found := project.Tool["basedpyright"]
+	if !found {
+		return nil
+	}
+	var config struct {
+		VenvPath string `toml:"venvPath"`
+		Venv     string `toml:"venv"`
+	}
+	if err := metadata.PrimitiveDecode(based, &config); err != nil || config.VenvPath == "" || config.Venv == "" {
+		return nil
+	}
+	return []string{"--basedpyright-venv-path=" + config.VenvPath, "--basedpyright-venv=" + config.Venv}
+}
+
 // ProducerFile is the file whose content decides the facts of one pass: the
 // bundled script for the adapters that run one, or the resolved executable for
 // an external producer. The fact cache fingerprints it, so a change to the
@@ -178,7 +219,7 @@ func ProducerFile(command, analyzerCommand, analyzerMode, pythonPath, workingDir
 	if strings.EqualFold(strings.TrimSpace(analyzerMode), "exact") {
 		effective = analyzerCommand
 	}
-	args, executable, _, err := resolveCommand(effective, pythonPath, workingDirectory)
+	args, executable, _, err := resolveCommand(effective, pythonPath, workingDirectory, "")
 	if err != nil {
 		return ""
 	}

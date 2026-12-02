@@ -42,6 +42,21 @@ func TestPythonProducerFingerprintIsStableWhenAbsent(t *testing.T) {
 	}
 }
 
+func TestPytestEnvironmentInvalidatesFixtureFacts(t *testing.T) {
+	t.Setenv("PATH", testsupport.TempDir(t))
+	options := FullOptions{PythonAnalyzerMode: "exact", PythonIncludeTests: true, WorkingDirectory: testsupport.TempDir(t)}
+	for _, key := range []string{"PYTEST_PLUGINS", "PYTEST_ADDOPTS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "")
+			before := analyzerFingerprint(options)
+			t.Setenv(key, "1")
+			if before == analyzerFingerprint(options) {
+				t.Fatal("cached fixture facts survived a change in plugin selection")
+			}
+		})
+	}
+}
+
 // TestAnalyzerFingerprintIsStableWithoutAnyAnalyzer is the property all three
 // fixes exist for, stated over the value that actually decides whether an
 // entry is served. It is the assertion an earlier version of the Java test

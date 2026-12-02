@@ -1160,6 +1160,10 @@ func observeAnalyzer(options FullOptions) (string, map[string]string, error) {
 		strings.TrimSpace(options.TypeScriptWorker), options.TypeScriptIncludeUnclaimedSources)
 	hash.part(analyzerPartPython)
 	hash.printf("python=%s\x00python-analyzer=%s\x00python-mode=%s\x00python-path=%s\x00python-tests=%t\x00python-generated=%t\x00python-external=%t\x00", strings.TrimSpace(options.PythonIndexer), strings.TrimSpace(options.PythonAnalyzer), strings.TrimSpace(options.PythonAnalyzerMode), strings.TrimSpace(options.PythonPath), options.PythonIncludeTests, options.PythonIncludeGenerated, options.PythonIncludeExternal)
+	if options.PythonIncludeTests && strings.EqualFold(options.PythonAnalyzerMode, "exact") {
+		hash.printf("pytest-addopts=%t\x00pytest-plugins=%t\x00pytest-no-autoload=%t\x00",
+			os.Getenv("PYTEST_ADDOPTS") != "", os.Getenv("PYTEST_PLUGINS") != "", os.Getenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD") != "")
+	}
 	hash.part(analyzerPartDart)
 	hash.printf("dart=%s\x00dart-sdk=%s\x00dart-generated=%t\x00dart-tests=%t\x00dart-external=%t\x00dart-sdk-index=%t\x00dart-package-config=%s\x00dart-wait=%t\x00dart-time=%s\x00", strings.TrimSpace(options.DartAnalyzer), strings.TrimSpace(options.DartSDKPath), options.DartIncludeGenerated, options.DartIncludeTests, options.DartIncludeExternal, options.DartIncludeSDK, strings.TrimSpace(options.DartPackageConfig), options.DartWaitForAnalysis, options.DartMaximumAnalysisTime)
 	hash.part(analyzerPartJava)
