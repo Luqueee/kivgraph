@@ -1,0 +1,24 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "components",
+    srcs = ["ts_components.go"],
+    importpath = "github.com/Luqueee/kivgraph/internal/indexer/components",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/facts",
+        "//internal/sourceobservation",
+        "//internal/workspace",
+    ],
+)
+
+go_test(
+    name = "components_test",
+    srcs = ["ts_components_test.go"],
+    embed = [":components"],
+    deps = [
+        "//internal/facts",
+        "//internal/testsupport",
+        "//internal/workspace",
+    ],
+)

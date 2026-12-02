@@ -1,4 +1,4 @@
-package indexer
+package contenthash
 
 import (
 	"context"
@@ -46,7 +46,7 @@ func TestStampContentHashesRecordsOnlyWhatWasAnalysed(t *testing.T) {
 			{Key: "rootless", RepositoryKey: "nowhere", Path: "old.go"},
 		},
 	}
-	if err := stampContentHashes(context.Background(), &set, started); err != nil {
+	if err := Stamp(context.Background(), &set, started); err != nil {
 		t.Fatal(err)
 	}
 
@@ -78,8 +78,8 @@ func TestStampContentHashesStopsWhenCancelled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := stampContentHashes(ctx, &set, started); !errors.Is(err, context.Canceled) {
-		t.Fatalf("stampContentHashes() error = %v, want context.Canceled", err)
+	if err := Stamp(ctx, &set, started); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Stamp() error = %v, want context.Canceled", err)
 	}
 	if hash := set.Files[0].ContentHash; hash != "" {
 		t.Fatalf("cancelled pass recorded content hash %q", hash)

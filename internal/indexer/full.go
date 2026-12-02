@@ -29,6 +29,8 @@ import (
 	"github.com/Luqueee/kivgraph/internal/facts"
 	"github.com/Luqueee/kivgraph/internal/goloader"
 	"github.com/Luqueee/kivgraph/internal/goworkspace"
+	"github.com/Luqueee/kivgraph/internal/indexer/components"
+	"github.com/Luqueee/kivgraph/internal/indexer/contenthash"
 	"github.com/Luqueee/kivgraph/internal/rustloader"
 	"github.com/Luqueee/kivgraph/internal/syntax"
 	"github.com/Luqueee/kivgraph/internal/workspace"
@@ -698,7 +700,7 @@ func FullWithRepositories(ctx context.Context, options FullOptions, repositories
 	merged, withoutProvider := closeCrossRepositoryEdges(merged, composed)
 	merged = resolveSemanticPackageDependencies(merged)
 	report.EdgesWithoutProvider = withoutProvider
-	if err := stampContentHashes(ctx, &merged, started); err != nil {
+	if err := contenthash.Stamp(ctx, &merged, started); err != nil {
 		return facts.Set{}, report, err
 	}
 	if err := merged.Validate(); err != nil {
@@ -1908,7 +1910,7 @@ func indexTypeScriptPackage(
 		return analysisResult{}, fmt.Errorf("normalise TypeScript facts for %q package %q: %w",
 			repository.Name, packageValue.Name, err)
 	}
-	if err := declareUnreadComponents(ctx, &set, repository, packageValue.RootPath); err != nil {
+	if err := components.DeclareUnread(ctx, &set, repository, packageValue.RootPath); err != nil {
 		return analysisResult{}, fmt.Errorf("scan the component files of %q package %q: %w",
 			repository.Name, packageValue.Name, err)
 	}
