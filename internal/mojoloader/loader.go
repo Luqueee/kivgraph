@@ -175,11 +175,26 @@ func observe(ctx context.Context, c *client, root string, paths []string, payloa
 		}
 		doc.declare(payload, symbols)
 	}
+	useUnresolved := len(payload.Unresolved)
 	for _, path := range paths {
 		if err := documents[path].uses(c, payload, tokenTypes, documents); err != nil {
 			return fmt.Errorf("analyze %s: %w", documents[path].path, err)
 		}
 	}
+	var finalDiagnostics facts.SemanticPayload
+	errorPositions := make(map[string]map[int]bool, len(paths))
+	for _, path := range paths {
+		doc := documents[path]
+		errorPositions[doc.path] = doc.diagnose(c.diagnostics[doc.uri], &finalDiagnostics)
+	}
+	payload.References = slices.DeleteFunc(payload.References, func(ref facts.SemanticReference) bool {
+		return errorPositions[ref.File][ref.Start]
+	})
+	payload.Unresolved = append(payload.Unresolved[:useUnresolved], slices.DeleteFunc(payload.Unresolved[useUnresolved:], func(row facts.SemanticUnresolved) bool {
+		return errorPositions[row.File][row.Start]
+	})...)
+	payload.Diagnostics = append(payload.Diagnostics, finalDiagnostics.Diagnostics...)
+	payload.Unresolved = append(payload.Unresolved, finalDiagnostics.Unresolved...)
 	return nil
 }
 
@@ -334,7 +349,6 @@ func (d *document) uses(c *client, payload *facts.SemanticPayload, tokenTypes []
 	if len(tokens.Data)%5 != 0 {
 		return fmt.Errorf("incomplete semantic token")
 	}
-	positionsWithErrors := d.diagnose(c.diagnostics[d.uri], payload)
 	var start position
 	for i := 0; i < len(tokens.Data); i += 5 {
 		deltaLine, deltaColumn, length, kind := tokens.Data[i], tokens.Data[i+1], tokens.Data[i+2], tokens.Data[i+3]
@@ -361,7 +375,7 @@ func (d *document) uses(c *client, payload *facts.SemanticPayload, tokenTypes []
 		default:
 			continue
 		}
-		if !isIdentifier(text) || positionsWithErrors[from] {
+		if !isIdentifier(text) {
 			continue
 		}
 		if err := d.resolveUse(c, documents, payload, r, from, to, text, tokenKind); err != nil {
@@ -373,20 +387,32 @@ func (d *document) uses(c *client, payload *facts.SemanticPayload, tokenTypes []
 
 func (d *document) diagnose(diagnostics []diagnostic, payload *facts.SemanticPayload) map[int]bool {
 	positions := make(map[int]bool, len(diagnostics))
+	seenRows := make(map[facts.SemanticDiagnostic]bool, len(diagnostics))
+	seenErrors := make(map[facts.SemanticUnresolved]bool, len(diagnostics))
 	for _, diagnostic := range diagnostics {
 		from, to, ok := d.span(diagnostic.Range)
 		row := facts.SemanticDiagnostic{File: d.path, Reason: "ANALYZER_DIAGNOSTIC", Detail: diagnostic.Message}
 		if ok {
 			row.StartLine, row.StartColumn = diagnostic.Range.Start.Line+1, diagnostic.Range.Start.Character
 		}
-		payload.Diagnostics = append(payload.Diagnostics, row)
+		if !seenRows[row] {
+			payload.Diagnostics = append(payload.Diagnostics, row)
+			seenRows[row] = true
+		}
 		if ok && (diagnostic.Severity == 0 || diagnostic.Severity == 1) {
 			text := ""
 			if isIdentifier(d.text[from:to]) {
 				text = d.text[from:to]
 			}
 			positions[from] = true
+			before := len(payload.Unresolved)
 			d.unresolved(payload, d.owner(from), text, from, "ANALYZER_DIAGNOSTIC", diagnostic.Message)
+			row := payload.Unresolved[before]
+			if seenErrors[row] {
+				payload.Unresolved = payload.Unresolved[:before]
+			} else {
+				seenErrors[row] = true
+			}
 		}
 	}
 	return positions
