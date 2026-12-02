@@ -1,4 +1,4 @@
-package main
+package memory
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 func TestWindowsIndexMemoryJob(t *testing.T) {
 	switch os.Args[len(os.Args)-1] {
 	case "index-memory-protected":
-		if err := protectIndexMemory(); err != nil {
+		if err := Protect(); err != nil {
 			t.Fatal(err)
 		}
 		requireWindowsIndexMemoryJob(t)

@@ -1,4 +1,4 @@
-package main
+package memory
 
 import (
 	"context"
@@ -110,7 +110,7 @@ func checkLiveIndexCgroup(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	guardErr := protectIndexMemory()
+	guardErr := Protect()
 	after, err := currentIndexCgroup()
 	if err != nil {
 		t.Fatal(err)

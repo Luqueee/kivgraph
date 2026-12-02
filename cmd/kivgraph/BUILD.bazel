@@ -15,9 +15,6 @@ go_library(
         "help.go",
         "hook.go",
         "impact.go",
-        "index_memory_linux.go",
-        "index_memory_other.go",
-        "index_memory_windows.go",
         "instructions.go",
         "integration_tui.go",
         "integrations.go",
@@ -44,6 +41,7 @@ go_library(
     importpath = "github.com/Luqueee/kivgraph/cmd/kivgraph",
     visibility = ["//visibility:private"],
     deps = [
+        "//cmd/kivgraph/memory",
         "//internal/agenthook",
         "//internal/app",
         "//internal/audit",
@@ -88,11 +86,7 @@ go_library(
         "@com_github_charmbracelet_lipgloss//:lipgloss",
         "@org_golang_x_mod//semver",
         "@org_golang_x_sync//errgroup",
-    ] + select({
-        "@rules_go//go/platform:linux": ["@org_golang_x_sys//unix"],
-        "@rules_go//go/platform:windows": ["@org_golang_x_sys//windows"],
-        "//conditions:default": [],
-    }),
+    ],
 )
 
 go_binary(
@@ -114,8 +108,6 @@ go_test(
         "events_test.go",
         "hook_test.go",
         "impact_test.go",
-        "index_memory_linux_test.go",
-        "index_memory_windows_test.go",
         "instructions_test.go",
         "integration_tui_test.go",
         "integrations_test.go",
@@ -173,8 +165,5 @@ go_test(
         "//internal/webassets",
         "//internal/workspace",
         "@com_github_charmbracelet_bubbletea//:bubbletea",
-    ] + select({
-        "@rules_go//go/platform:windows": ["@org_golang_x_sys//windows"],
-        "//conditions:default": [],
-    }),
+    ],
 )

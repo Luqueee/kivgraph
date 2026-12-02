@@ -1,4 +1,4 @@
-package main
+package memory
 
 import (
 	"fmt"
@@ -7,7 +7,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func protectIndexMemory() error {
+// Protect enforces the index process tree's memory budget.
+func Protect() error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return fmt.Errorf("create Windows job for index memory limit: %w", err)

@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/Luqueee/kivgraph/cmd/kivgraph/memory"
 	"github.com/Luqueee/kivgraph/internal/app"
 	"github.com/Luqueee/kivgraph/internal/audit"
 	"github.com/Luqueee/kivgraph/internal/config"
@@ -1780,9 +1781,6 @@ func writeIndexDetails(stdout io.Writer, indexReport indexer.FullReport) {
 	}
 }
 
-// The budget covers the whole index process tree, not just the Go heap.
-const maxIndexMemoryBytes = 2 << 30
-
 func runIndexFull(args []string, stdout, stderr io.Writer) int {
 	var options indexFullOptions
 	flags := indexFullFlagSet(&options)
@@ -1793,7 +1791,7 @@ func runIndexFull(args []string, stdout, stderr io.Writer) int {
 		writeCommandError(stderr, "index --full: unexpected arguments: %v", flags.Args())
 		return 2
 	}
-	if err := protectIndexMemory(); err != nil {
+	if err := memory.Protect(); err != nil {
 		writeCommandError(stderr, "index --full: cannot enforce index memory limit: %v", err)
 		return 1
 	}

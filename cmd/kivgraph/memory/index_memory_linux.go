@@ -1,4 +1,4 @@
-package main
+package memory
 
 import (
 	"bufio"
@@ -17,7 +17,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func protectIndexMemory() error {
+// Protect enforces the index process tree's memory budget.
+func Protect() error {
 	if err := protectLinuxIndexMemory(); err != nil {
 		return fmt.Errorf("%w; run in a cgroup v2 with memory.max <= 2 GiB, memory.swap.max=0, and memory.oom.group=1 (for example: systemd-run --user --scope -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill -- kivgraph index ...)", err)
 	}

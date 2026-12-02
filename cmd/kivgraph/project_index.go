@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Luqueee/kivgraph/cmd/kivgraph/memory"
 	"github.com/Luqueee/kivgraph/internal/config"
 	"github.com/Luqueee/kivgraph/internal/version"
 	"github.com/Luqueee/kivgraph/internal/workspace"
@@ -54,7 +55,7 @@ func runIndexProject(args []string, stdout, stderr io.Writer) int {
 		writeCommandError(stderr, "index: unexpected arguments: %v", flags.Args())
 		return 2
 	}
-	if err := protectIndexMemory(); err != nil {
+	if err := memory.Protect(); err != nil {
 		writeCommandError(stderr, "index: cannot enforce index memory limit; nothing was written: %v", err)
 		return 1
 	}
