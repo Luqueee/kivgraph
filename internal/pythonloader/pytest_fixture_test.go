@@ -48,7 +48,7 @@ def test_contract(monkeypatch, host):
 def test_inline(monkeypatch): return monkeypatch.setenv("key", "same line")
 `
 	for name, text := range map[string]string{
-		"pyproject.toml": "[tool.basedpyright]\nvenvPath = '.'\nvenv = '.venv'\n",
+		"pyproject.toml":  "[tool.basedpyright]\nvenvPath = '.'\nvenv = '.venv'\n",
 		"test_example.py": source,
 		"provider.py": `from pathlib import Path
 from typing import overload
