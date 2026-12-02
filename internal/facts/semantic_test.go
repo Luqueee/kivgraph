@@ -266,6 +266,35 @@ func TestNormalizeSemanticPublishesNoEvidenceWithoutASpan(t *testing.T) {
 	}
 }
 
+func TestMojoSyntheticModuleHasStructuralProvenance(t *testing.T) {
+	repository := workspace.Repository{Name: "mojo-app", Path: "/repos/mojo-app"}
+	payload := SemanticPayload{
+		Version: 1, Language: LanguageMojo, Authoritative: true,
+		Files: []SemanticFile{{Path: "main.mojo"}},
+		Symbols: []SemanticSymbol{
+			{ID: "module", File: "main.mojo", Name: "main.mojo", QualifiedName: "main", Kind: ModuleSymbolKind, Signature: "module main.mojo"},
+			{ID: "function", File: "main.mojo", Name: "main", QualifiedName: "main", Kind: "function", Signature: "def main()"},
+		},
+	}
+	set, err := NormalizeSemantic(context.Background(), repository, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := make(map[string]string)
+	for _, symbol := range set.Symbols {
+		kinds[symbol.Key] = symbol.Kind
+	}
+	got := make(map[string]Provenance)
+	for _, edge := range set.Edges {
+		if edge.Kind == Defines {
+			got[kinds[edge.TargetKey]] = edge.Provenance
+		}
+	}
+	if got[ModuleSymbolKind] != PackageManifest || got["function"] != MojoLSPDefinition || len(got) != 2 {
+		t.Fatalf("definition provenance = %v, want structural module and Mojo function", got)
+	}
+}
+
 func TestNormalizeSemanticKeepsMojoModuleAndOverloadIdentities(t *testing.T) {
 	repository := workspace.Repository{Name: "mojo-app", Path: "/repos/mojo-app"}
 	payload := SemanticPayload{
@@ -319,6 +348,11 @@ func TestNormalizeSemanticKeepsMojoModuleAndOverloadIdentities(t *testing.T) {
 	if len(calls) != 2 || !calls[keys["choose-int"]] || !calls[keys["choose-string"]] {
 		t.Errorf("calls = %v, want a cross-file call to each overload", calls)
 	}
+	type identity struct{ file, signature string }
+	original := make(map[identity]string, len(set.Symbols))
+	for _, symbol := range set.Symbols {
+		original[identity{symbol.FileKey, symbol.Signature}] = symbol.Key
+	}
 
 	for i := range payload.Symbols {
 		payload.Symbols[i].Start += 10
@@ -329,8 +363,8 @@ func TestNormalizeSemanticKeepsMojoModuleAndOverloadIdentities(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, symbol := range moved.Symbols {
-		if !defines[symbol.Key] {
-			t.Errorf("moving the declaration of %s changed its stable key to %s", symbol.Signature, symbol.Key)
+		if want := original[identity{symbol.FileKey, symbol.Signature}]; want != symbol.Key {
+			t.Errorf("moving the declaration of %s changed its stable key from %s to %s", symbol.Signature, want, symbol.Key)
 		}
 	}
 }

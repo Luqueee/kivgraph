@@ -302,7 +302,11 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 			moduleKeys[path] = keyString
 		}
 		set.Symbols = append(set.Symbols, Symbol{Key: keyString, CanonicalIdentity: canonical, RepositoryKey: repositoryKey, PackageKey: packageKey, FileKey: fileKey, Language: payload.Language, Name: symbol.Name, QualifiedName: symbol.QualifiedName, Kind: symbol.Kind, Exported: symbol.Exported, Signature: symbol.Signature, Start: Position{Line: symbol.StartLine, Column: symbol.StartColumn, Offset: symbol.Start}, End: Position{Line: symbol.EndLine, Column: symbol.EndColumn, Offset: symbol.End}})
-		set.Edges = append(set.Edges, Edge{Kind: Defines, SourceKey: fileKey, TargetKey: keyString, Confidence: StructuralCertain, Provenance: definitionProvenance(payload.Language)})
+		provenance := definitionProvenance(payload.Language)
+		if payload.Language == LanguageMojo && symbol.Kind == ModuleSymbolKind {
+			provenance = PackageManifest
+		}
+		set.Edges = append(set.Edges, Edge{Kind: Defines, SourceKey: fileKey, TargetKey: keyString, Confidence: StructuralCertain, Provenance: provenance})
 	}
 	// One relation, one edge, and its evidence at the edge's source. Dart
 	// declares a part from both of its ends, so the same relation arrives

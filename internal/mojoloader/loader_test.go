@@ -20,6 +20,28 @@ import (
 	"github.com/Luqueee/kivgraph/internal/workspace"
 )
 
+func TestDiagnosticRequiresExplicitRangeCoordinates(t *testing.T) {
+	for _, input := range []string{
+		`{}`,
+		`{"range":{}}`,
+		`{"range":{"start":{"line":0,"character":0}}}`,
+		`{"range":{"start":{"line":0},"end":{"line":0,"character":0}}}`,
+		`{"range":{"start":{"character":0},"end":{"line":0,"character":0}}}`,
+		`{"range":{"start":{"line":0,"character":0},"end":{"line":0}}}`,
+		`{"range":{"start":{"line":0,"character":0},"end":{"character":0}}}`,
+	} {
+		var got diagnostic
+		if err := json.Unmarshal([]byte(input), &got); err == nil || !strings.Contains(err.Error(), "missing its range") {
+			t.Errorf("diagnostic %s: error = %v, want missing range", input, err)
+		}
+	}
+	var got diagnostic
+	input := `{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"message":"error","severity":1}`
+	if err := json.Unmarshal([]byte(input), &got); err != nil || got != (diagnostic{Message: "error", Severity: 1}) {
+		t.Fatalf("explicit zero range: diagnostic = %+v, error = %v", got, err)
+	}
+}
+
 func TestMojoSemanticCoverage(t *testing.T) {
 	executable, err := ResolveCommand(DefaultCommand)
 	if errors.Is(err, exec.ErrNotFound) {
@@ -153,6 +175,15 @@ func TestLateDiagnosticsReplaceEarlierNotifications(t *testing.T) {
 		paths = append(paths, path)
 	}
 	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	if err := clientConn.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := serverConn.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
 	serverDone := make(chan error, 1)
 	go func() {
 		defer serverConn.Close()

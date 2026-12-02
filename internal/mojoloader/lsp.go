@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Luqueee/kivgraph/internal/proctree"
 )
@@ -32,6 +33,35 @@ type diagnostic struct {
 	Range    sourceRange `json:"range"`
 	Message  string      `json:"message"`
 	Severity int         `json:"severity"`
+}
+
+func (d *diagnostic) UnmarshalJSON(data []byte) error {
+	type coordinate struct {
+		Line      *int `json:"line"`
+		Character *int `json:"character"`
+	}
+	var value struct {
+		Range *struct {
+			Start *coordinate `json:"start"`
+			End   *coordinate `json:"end"`
+		} `json:"range"`
+		Message  string `json:"message"`
+		Severity int    `json:"severity"`
+	}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if value.Range == nil || value.Range.Start == nil || value.Range.End == nil ||
+		value.Range.Start.Line == nil || value.Range.Start.Character == nil ||
+		value.Range.End.Line == nil || value.Range.End.Character == nil {
+		return fmt.Errorf("diagnostic is missing its range coordinates")
+	}
+	d.Range = sourceRange{
+		Start: position{Line: *value.Range.Start.Line, Character: *value.Range.Start.Character},
+		End:   position{Line: *value.Range.End.Line, Character: *value.Range.End.Character},
+	}
+	d.Message, d.Severity = value.Message, value.Severity
+	return nil
 }
 
 type rpcMessage struct {
@@ -69,7 +99,8 @@ func runServer(ctx context.Context, executable, root string, analyze func(*clien
 		return err
 	}
 	defer os.RemoveAll(dir)
-	ctx, cancel := context.WithCancel(ctx)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "-log=error", "-I", root)
 	cmd.Dir = dir
@@ -99,6 +130,11 @@ func runServer(ctx context.Context, executable, root string, analyze func(*clien
 	defer stop()
 	c := &client{in: in, out: bufio.NewReader(out), diagnostics: make(map[string][]diagnostic)}
 	err = analyze(c)
+	if parentErr := parent.Err(); parentErr != nil {
+		err = parentErr
+	} else if deadlineErr := ctx.Err(); deadlineErr != nil {
+		err = fmt.Errorf("mojo analyzer deadline: %w", deadlineErr)
+	}
 	// All requests have completed. The read-only worker has nothing to flush,
 	// and Mojo's shutdown RPC synchronously tears down every open compiler context.
 	cancel()

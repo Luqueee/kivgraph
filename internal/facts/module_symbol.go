@@ -32,11 +32,11 @@ const ModuleSymbolKind = "module"
 var moduleSymbolExtensions = []string{
 	".d.ts", ".ts", ".tsx", ".mts", ".cts",
 	".js", ".jsx", ".mjs", ".cjs",
-	".go", ".rs", ".dart", ".py", ".java", ".cs", ".mojo",
+	".go", ".rs", ".dart", ".py", ".java", ".cs",
 }
 
 // ModuleQualifiedName names a file's module scope the way an import would:
-// `src/shared/retry.mojo` becomes `src.shared.retry`. It is derived from the
+// `src/shared/retry.ts` becomes `src.shared.retry`. It is derived from the
 // repository-relative path, so it carries no machine and no absolute root.
 func ModuleQualifiedName(relative string) string {
 	trimmed := path.Clean(strings.ReplaceAll(relative, "\\", "/"))

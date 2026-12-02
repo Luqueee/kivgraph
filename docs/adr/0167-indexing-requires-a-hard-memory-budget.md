@@ -16,10 +16,17 @@ permission for children to break away. Limits are per pass, not a reservation
 or a machine-wide limit for simultaneous passes, unrelated services or tests.
 A repository that needs more memory may no longer fit.
 
+On Linux, pages charged before a running process moves to a new scope can remain
+charged to its old cgroup. The new scope therefore does not account for that
+startup memory. Starting the process inside the limited scope also bounds it.
+An existing OOM group is checked for other processes before reuse, but its
+membership and limits can change afterwards. A launcher-controlled scope is
+needed when those settings must remain isolated for the entire pass.
+
 The canonical writer uses a 256 MiB buffer pool instead of sizing it from
-host RAM. Its staging CSVs share the candidate graph's filesystem so that
-using a RAM-backed system temporary directory does not charge them to the
-pass as tmpfs pages. Neither change replaces the kernel limit.
+host RAM. Its staging CSVs share the candidate graph's filesystem, avoiding
+tmpfs charges from the system temporary directory only when that filesystem is
+not itself tmpfs. Neither change replaces the kernel limit.
 
 Fail closed when the boundary is unavailable. In particular macOS does not
 have a supported process-tree limiter in this build. Index in a supported

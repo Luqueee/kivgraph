@@ -42,6 +42,9 @@ func protectLinuxIndexMemory() error {
 		return err
 	}
 	if limit <= maxIndexMemoryBytes && noSwap && oomGroup {
+		if err := current.exclusiveOOMGroups(strconv.Itoa(os.Getpid())); err != nil {
+			return err
+		}
 		return nil
 	}
 
@@ -186,6 +189,44 @@ func (g indexCgroup) memory() (limit uint64, noSwap, oomGroup bool, err error) {
 	}
 }
 
+// exclusiveOOMGroups refuses reuse when an OOM group also contains another process.
+// shortcut: membership can change after this check; use launcher-owned isolation to eliminate that race.
+func (g indexCgroup) exclusiveOOMGroups(pid string) error {
+	for path := g.path; ; path = filepath.Dir(path) {
+		dir := g.dir(path)
+		group, err := readIndexCgroupSetting(dir, "memory.oom.group")
+		if err != nil {
+			return err
+		}
+		if group == "1" {
+			err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if !entry.IsDir() {
+					return nil
+				}
+				data, err := os.ReadFile(filepath.Join(path, "cgroup.procs"))
+				if err != nil {
+					return err
+				}
+				for _, member := range strings.Fields(string(data)) {
+					if member != pid {
+						return fmt.Errorf("OOM group %q contains another process %s", dir, member)
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return fmt.Errorf("cannot safely reuse index memory limit: %w", err)
+			}
+		}
+		if path == g.root {
+			return nil
+		}
+	}
+}
+
 func startLinuxIndexScope(current indexCgroup, limit uint64) error {
 	uid := strconv.Itoa(os.Getuid())
 	userSlice := "/user.slice/user-" + uid + ".slice"
@@ -234,7 +275,10 @@ func startLinuxIndexScope(current indexCgroup, limit uint64) error {
 	if oldTasks != "" && oldTasks != "max" {
 		// Ordinary user units get DefaultTasksMax even without any task policy.
 		defaultTasks, err := bus("get-property", service, object, iface, "DefaultTasksMax")
-		if err != nil || !inManager || defaultTasks != "t "+oldTasks {
+		if err != nil {
+			return fmt.Errorf("query systemd DefaultTasksMax: %w: %s", err, defaultTasks)
+		}
+		if !inManager || defaultTasks != "t "+oldTasks {
 			return fmt.Errorf("cannot leave source cgroup with pids.max=%s", oldTasks)
 		}
 	} else {
@@ -311,6 +355,25 @@ func checkIndexScopeMigration(dir string) error {
 		}
 		if got != "" && got != setting[1] {
 			return fmt.Errorf("cannot leave source cgroup with %s=%s", setting[0], got)
+		}
+	}
+	ioLimit, err := readIndexCgroupSetting(dir, "io.max")
+	if err != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(ioLimit, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) < 2 {
+			return fmt.Errorf("cannot leave source cgroup with io.max=%s", line)
+		}
+		for _, setting := range fields[1:] {
+			key, value, ok := strings.Cut(setting, "=")
+			if !ok || key == "" || value != "max" {
+				return fmt.Errorf("cannot leave source cgroup with io.max=%s", line)
+			}
 		}
 	}
 	return nil

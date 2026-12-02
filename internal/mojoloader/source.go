@@ -104,6 +104,8 @@ func (l *lexer) scan(line string) {
 		switch b {
 		case '#':
 			return
+		case '`':
+			l.quote = b
 		case '"', '\'':
 			l.quote = b
 			l.triple = i+2 < len(line) && line[i+1] == b && line[i+2] == b

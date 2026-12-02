@@ -247,7 +247,7 @@ func (d *document) declare(payload *facts.SemanticPayload, symbols []documentSym
 	payload.Files = append(payload.Files, facts.SemanticFile{Path: d.path})
 	end := d.point(len(d.text))
 	payload.Symbols = append(payload.Symbols, facts.SemanticSymbol{
-		ID: d.module, File: d.path, Name: filepath.Base(d.path), QualifiedName: facts.ModuleQualifiedName(d.path),
+		ID: d.module, File: d.path, Name: filepath.Base(d.path), QualifiedName: strings.ReplaceAll(strings.TrimSuffix(d.path, filepath.Ext(d.path)), "/", "."),
 		Signature: facts.ModuleSymbolKind + " " + d.path,
 		Kind:      facts.ModuleSymbolKind, StartLine: 1, EndLine: end.Line + 1, EndColumn: end.Character, End: len(d.text),
 	})
