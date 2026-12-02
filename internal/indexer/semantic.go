@@ -78,25 +78,14 @@ func countSemanticFiles(repository workspace.Repository, language facts.Language
 	return total
 }
 
-// analyzerNotInstalled records a repository whose analyzer this machine does
-// not have.
-//
-// It is the same judgement indexGoModule already makes about a module that
-// will not load, applied to the reason one language cannot be read at all: a
-// toolchain nobody installed is a fact about this machine, not about the code,
-// and it must not decide whether every other repository gets a graph. A Dart
-// repository registered on a laptop without Dart used to fail the entire
-// index -- five repositories, four of which had nothing to do with Dart.
-//
-// Nothing is published for it. Unlike a Go module that failed to load, there
-// is no diagnostic worth putting in the graph: the answer is "install the
-// analyzer", which belongs in the run's own output and in `doctor`, both of
-// which already say it.
+// analyzerNotInstalled records the unread repository without inventing files.
 func analyzerNotInstalled(unit analysisUnit, err error) analysisResult {
-	return analysisResult{
-		notLoaded: true,
-		detail:    fmt.Sprintf("%s analyzer not installed: %v", unit.language, err),
-	}
+	result := repositoryNotLoadedFacts(unit, err)
+	result.set.Unresolved[0].Reason = "ANALYZER_UNAVAILABLE"
+	result.detail = fmt.Sprintf("%s analyzer not installed: %v", unit.language, err)
+	result.notRead = fmt.Sprintf("%s: %s: ANALYZER_UNAVAILABLE: %s",
+		unit.language, unit.repository.Name, result.set.Unresolved[0].Detail)
+	return result
 }
 
 // UnresolvedRepositoryNotLoaded is the reason of the scope-level failure a

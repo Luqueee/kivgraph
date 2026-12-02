@@ -651,6 +651,16 @@ func TestFullSkipsARepositoryWhoseAnalyzerIsNotInstalled(t *testing.T) {
 		t.Fatalf("dart repositories not loaded = %d, want the one whose analyzer is absent",
 			report.DartRepositoriesNotLoaded)
 	}
+	foundFailure := false
+	for _, row := range set.Unresolved {
+		if row.RepositoryKey == facts.RepositoryKey("flutter") && row.Language == facts.LanguageDart &&
+			row.Reason == "ANALYZER_UNAVAILABLE" && row.FileKey == "" {
+			foundFailure = true
+		}
+	}
+	if !foundFailure {
+		t.Fatalf("missing Dart analyzer not recorded: %+v", set.Unresolved)
+	}
 	healthySymbols := 0
 	for _, symbol := range set.Symbols {
 		if symbol.Name == "Healthy" {

@@ -34,6 +34,20 @@ func TestMojoMissingAnalyzer(t *testing.T) {
 	if report.MojoRepositories != 1 || report.MojoRepositoriesNotLoaded != 1 || len(set.Files) != 0 {
 		t.Fatalf("missing analyzer: repositories=%d, not loaded=%d, indexed files=%d", report.MojoRepositories, report.MojoRepositoriesNotLoaded, len(set.Files))
 	}
+	if err := set.Validate(); err != nil {
+		t.Fatalf("missing analyzer facts invalid: %v", err)
+	}
+	if len(set.Unresolved) != 1 {
+		t.Fatalf("missing analyzer unresolved = %+v, want one repository failure", set.Unresolved)
+	}
+	row := set.Unresolved[0]
+	if row.RepositoryKey != facts.RepositoryKey("mojo-test") || row.Language != facts.LanguageMojo ||
+		row.Reason != "ANALYZER_UNAVAILABLE" || row.FileKey != "" || row.RequestedPackage != "mojo-test" || row.Detail == "" {
+		t.Fatalf("missing analyzer unresolved = %+v", row)
+	}
+	if len(report.SemanticNotRead) != 1 || !strings.Contains(report.SemanticNotRead[0], "ANALYZER_UNAVAILABLE") {
+		t.Fatalf("missing analyzer report = %v", report.SemanticNotRead)
+	}
 	if finished.Repository != "mojo-test" || !strings.Contains(finished.Detail, "analyzer not installed") {
 		t.Fatalf("finished progress = %#v, want the missing analyzer diagnostic", finished)
 	}

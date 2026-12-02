@@ -1,12 +1,17 @@
 package indexing
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/Luqueee/kivgraph/internal/facts"
 	"github.com/Luqueee/kivgraph/internal/hotsnapshot"
+	"github.com/Luqueee/kivgraph/internal/indexer"
+	"github.com/Luqueee/kivgraph/internal/testsupport"
+	"github.com/Luqueee/kivgraph/internal/workspace"
 )
 
 // The active generation: one repository, Go and TypeScript, three files that
@@ -123,5 +128,36 @@ func TestLostFilesNamesWhatAPassCouldNotLoadAndNothingElse(t *testing.T) {
 			(len(got) > 0 && !reflect.DeepEqual(got, testCase.want)) {
 			t.Errorf("%s: lost = %v, want %v", name, got, testCase.want)
 		}
+	}
+}
+
+func TestMissingMojoAnalyzerProtectsPreviousSymbols(t *testing.T) {
+	root := testsupport.TempDir(t)
+	path := filepath.Join(root, "main.mojo")
+	if err := os.WriteFile(path, []byte("def main():\n    pass\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	active, err := hotsnapshot.BuildGraphSnapshot(hotsnapshot.LadybugSnapshotRows{
+		Repositories: []hotsnapshot.RepositoryRow{{Key: "repo", Name: "app", Path: root, Languages: "mojo"}},
+		Packages:     []hotsnapshot.PackageRow{{Key: "pkg", RepositoryKey: "repo", Language: "mojo", Name: "app"}},
+		Files:        []hotsnapshot.FileRow{{Key: "file", RepositoryKey: "repo", PackageKey: "pkg", Path: "main.mojo", Language: "mojo"}},
+		Symbols: []hotsnapshot.SymbolRow{{StableKey: "key-main", CanonicalIdentity: "id:main", FileKey: "file",
+			Language: "mojo", Name: "main", QualifiedName: "main", Kind: "function", StartLine: 1, EndLine: 1}},
+	}, 1, time.Unix(1_700_000_000, 0).UTC(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, report, err := indexer.Full(t.Context(), indexer.FullOptions{
+		Repositories:        []workspace.Repository{{Name: "app", Path: root, RealPath: root, Languages: []string{"mojo"}}},
+		MojoAnalyzerCommand: filepath.Join(root, "missing-analyzer"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.MojoRepositoriesNotLoaded != 1 || len(candidate.Files) != 0 {
+		t.Fatalf("candidate: not loaded = %d, files = %+v", report.MojoRepositoriesNotLoaded, candidate.Files)
+	}
+	if got := lostFiles(active, candidate, fileExists); !reflect.DeepEqual(got, []string{"app:main.mojo"}) {
+		t.Fatalf("lost files = %v, want the previous Mojo symbol file", got)
 	}
 }
