@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/testsupport"
 	"github.com/Luqueee/kivgraph/internal/workspace"
 )
@@ -214,7 +215,7 @@ func TestDartProviderRootsAreTheRegisteredRepositoriesThePackageConfigReaches(t 
 		repository("provide", "provide"),
 	}}
 	unit := analysisUnit{kind: unitSemantic, repository: repository("consumer", "consumer")}
-	rootsOf := func(composed map[string]composedTarget) []string {
+	rootsOf := func(composed map[string]factcache.ComposedTarget) []string {
 		t.Helper()
 		var names []string
 		for _, got := range dartProviderRoots(unit, options, composed) {
@@ -242,12 +243,12 @@ func TestDartProviderRootsAreTheRegisteredRepositoriesThePackageConfigReaches(t 
 
 	// A target the facts name is a dependency whether or not the package config says
 	// so, and a repository is listed once.
-	composed := map[string]composedTarget{"one": {Repository: "unrelated"}, "two": {Repository: "provider"}}
+	composed := map[string]factcache.ComposedTarget{"one": {Repository: "unrelated"}, "two": {Repository: "provider"}}
 	if got, want := rootsOf(composed), []string{"elsewhere", "mono", "provider", "unrelated"}; !slices.Equal(got, want) {
 		t.Fatalf("roots with composed targets = %q, want %q", got, want)
 	}
 	// A target in the repository itself, or in one nobody registered, is none.
-	if got, want := rootsOf(map[string]composedTarget{"self": {Repository: "consumer"}, "gone": {Repository: "nobody"}}), []string{"elsewhere", "mono", "provider"}; !slices.Equal(got, want) {
+	if got, want := rootsOf(map[string]factcache.ComposedTarget{"self": {Repository: "consumer"}, "gone": {Repository: "nobody"}}), []string{"elsewhere", "mono", "provider"}; !slices.Equal(got, want) {
 		t.Fatalf("roots with targets in no other repository = %q, want %q", got, want)
 	}
 }

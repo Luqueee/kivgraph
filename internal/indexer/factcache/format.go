@@ -1,4 +1,4 @@
-package indexer
+package factcache
 
 import (
 	"crypto/sha256"
@@ -23,7 +23,7 @@ import (
 // once, in a table at the front, and the rest is varints.
 //
 //	magic        4 bytes  "KVFE"
-//	fingerprint 16 bytes  of the structure of cacheEntry (see structureFingerprint)
+//	fingerprint 16 bytes  of the structure of Entry (see structureFingerprint)
 //	unit         uvarint length, then the unit's bytes
 //	strings      uvarint count, count uvarint lengths, then the bytes of all of them
 //	body         the entry, field by field
@@ -31,7 +31,7 @@ import (
 // The unit is in the header, in the clear, because retention reads it from the
 // first bytes of a file without decoding anything else.
 //
-// The format follows the Go type of cacheEntry by reflection, so a field added
+// The format follows the Go type of Entry by reflection, so a field added
 // to a fact is stored without anybody remembering to say so, and for the same
 // reason the fingerprint exists: it hashes the names, order and kinds of every
 // exported field the entry reaches, so an entry written by a build whose facts
@@ -42,12 +42,12 @@ const cacheEntryMagic = "KVFE"
 const cacheFingerprintBytes = 16
 
 var (
-	// errCacheEntryIncompatible reports an entry of another structure: well
+	// ErrIncompatible reports an entry of another structure: well
 	// formed, written by a build whose facts looked different.
-	errCacheEntryIncompatible = errors.New("fact cache entry has another structure")
-	// errCacheEntryMalformed reports bytes that are not an entry of this format:
+	ErrIncompatible = errors.New("fact cache entry has another structure")
+	// ErrMalformed reports bytes that are not an entry of this format:
 	// truncated, damaged, or not a cache file at all.
-	errCacheEntryMalformed = errors.New("fact cache entry is malformed")
+	ErrMalformed = errors.New("fact cache entry is malformed")
 )
 
 // entryNode is how one Go type is stored.
@@ -67,9 +67,9 @@ type entryField struct {
 	node  *entryNode
 }
 
-// entryPlan is built once, from the type, and describes cacheEntry for good.
+// entryPlan is built once, from the type, and describes Entry for good.
 var entryPlan, entryFingerprint = func() (*entryNode, [cacheFingerprintBytes]byte) {
-	kind := reflect.TypeOf(cacheEntry{})
+	kind := reflect.TypeOf(Entry{})
 	node := planEntryNode(kind)
 	sum := sha256.Sum256([]byte("kvfe1\x00" + describeEntryType(kind)))
 	var fingerprint [cacheFingerprintBytes]byte
@@ -139,10 +139,10 @@ func describeEntryType(kind reflect.Type) string {
 	}
 }
 
-// encodeCacheEntry stores an entry. The bytes are the same for the same entry:
+// Encode stores an entry. The bytes are the same for the same entry:
 // strings are numbered in the order they first appear and a map is written in key
 // order.
-func encodeCacheEntry(entry cacheEntry) []byte {
+func Encode(entry Entry) []byte {
 	encoder := &entryEncoder{table: make(map[string]uint64)}
 	encoder.write(entryPlan, reflect.ValueOf(entry))
 
@@ -218,24 +218,24 @@ func (encoder *entryEncoder) write(node *entryNode, value reflect.Value) {
 	}
 }
 
-// decodeCacheEntry reads an entry, and refuses anything it does not fully
-// understand: another structure is errCacheEntryIncompatible, and every other
+// Decode reads an entry, and refuses anything it does not fully
+// understand: another structure is ErrIncompatible, and every other
 // way for the bytes to be wrong -- a length past the end, a string that is not
 // in the table, a bool that is neither, bytes left over -- is
-// errCacheEntryMalformed. Nothing a file can hold makes it panic or ask for
+// ErrMalformed. Nothing a file can hold makes it panic or ask for
 // memory the file could not have filled.
-func decodeCacheEntry(data []byte) (cacheEntry, error) {
-	var entry cacheEntry
+func Decode(data []byte) (Entry, error) {
+	var entry Entry
 	decoder := &entryDecoder{data: data}
 	if !decoder.expect(cacheEntryMagic) {
-		return entry, errCacheEntryMalformed
+		return entry, ErrMalformed
 	}
 	fingerprint := decoder.take(cacheFingerprintBytes)
 	if fingerprint == nil {
-		return entry, errCacheEntryMalformed
+		return entry, ErrMalformed
 	}
 	if string(fingerprint) != string(entryFingerprint[:]) {
-		return entry, errCacheEntryIncompatible
+		return entry, ErrIncompatible
 	}
 	decoder.skip(decoder.length(1)) // the unit, which the body repeats
 
@@ -245,17 +245,17 @@ func decodeCacheEntry(data []byte) (cacheEntry, error) {
 	for range count {
 		length := decoder.uvarint()
 		if decoder.failed || length > uint64(len(decoder.data)) {
-			return entry, errCacheEntryMalformed
+			return entry, ErrMalformed
 		}
 		lengths = append(lengths, int(length))
 		total += int(length)
 		if total > len(decoder.data) {
-			return entry, errCacheEntryMalformed
+			return entry, ErrMalformed
 		}
 	}
 	blob := decoder.take(total)
 	if decoder.failed {
-		return entry, errCacheEntryMalformed
+		return entry, ErrMalformed
 	}
 	// One allocation holds every string of the entry, and each string is a piece
 	// of it: decoding a string costs no allocation of its own.
@@ -269,7 +269,7 @@ func decodeCacheEntry(data []byte) (cacheEntry, error) {
 
 	decoder.read(entryPlan, reflect.ValueOf(&entry).Elem())
 	if decoder.failed || len(decoder.data) != 0 {
-		return cacheEntry{}, errCacheEntryMalformed
+		return Entry{}, ErrMalformed
 	}
 	return entry, nil
 }
@@ -420,11 +420,11 @@ func (decoder *entryDecoder) read(node *entryNode, target reflect.Value) {
 	}
 }
 
-// readEntryUnit answers the unit an entry is about, from its first bytes: the
+// ReadUnit answers the unit an entry is about, from its first bytes: the
 // header of the format holds it in the clear, so the facts that make an entry
 // large are never read. An entry that is not of this format, or whose header does
 // not say, has no unit.
-func readEntryUnit(path string) (string, bool) {
+func ReadUnit(path string) (string, bool) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", false

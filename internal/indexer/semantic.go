@@ -13,6 +13,7 @@ import (
 	"github.com/Luqueee/kivgraph/internal/csharploader"
 	"github.com/Luqueee/kivgraph/internal/dartloader"
 	"github.com/Luqueee/kivgraph/internal/facts"
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/javaloader"
 	"github.com/Luqueee/kivgraph/internal/mojoloader"
 	"github.com/Luqueee/kivgraph/internal/pythonloader"
@@ -221,13 +222,13 @@ func indexSemantic(ctx context.Context, options FullOptions, unit analysisUnit) 
 	if err != nil {
 		return analysisResult{}, err
 	}
-	composed := make(map[string]composedTarget)
+	composed := make(map[string]factcache.ComposedTarget)
 	for _, target := range semanticExternalTargets(payload, unit.repository.Name) {
 		key, keyErr := facts.SemanticTargetKey(unit.language, target)
 		if keyErr != nil {
 			return analysisResult{}, fmt.Errorf("semantic target identity: %w", keyErr)
 		}
-		composed[key] = composedTarget{Repository: target.Repository, Package: target.Package, Symbol: target.QualifiedName}
+		composed[key] = factcache.ComposedTarget{Repository: target.Repository, Package: target.Package, Symbol: target.QualifiedName}
 	}
 	return analysisResult{set: set, symbols: len(set.Symbols), definitions: len(set.Symbols), references: countSemanticReferences(set), unresolved: len(set.Unresolved), composed: composed, detail: fmt.Sprintf("%s files=%d symbols=%d", unit.language, countSemanticFiles(unit.repository, unit.language), len(set.Symbols))}, nil
 }

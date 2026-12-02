@@ -31,6 +31,7 @@ import (
 	"github.com/Luqueee/kivgraph/internal/goworkspace"
 	"github.com/Luqueee/kivgraph/internal/indexer/components"
 	"github.com/Luqueee/kivgraph/internal/indexer/contenthash"
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/rustloader"
 	"github.com/Luqueee/kivgraph/internal/syntax"
 	"github.com/Luqueee/kivgraph/internal/workspace"
@@ -644,7 +645,7 @@ func FullWithRepositories(ctx context.Context, options FullOptions, repositories
 	// The merge follows the order of the units, never the order they
 	// finished, so the published graph does not depend on how the work was
 	// scheduled.
-	composed := make(map[string]composedTarget)
+	composed := make(map[string]factcache.ComposedTarget)
 	for index, unit := range units {
 		result := results[index]
 		sets = append(sets, result.set)
@@ -1291,7 +1292,7 @@ const providerPackageNotIndexed = "PROVIDER_PACKAGE_NOT_INDEXED"
 // The provider can also fail to load at all. A Rust dependency on a crate that
 // the provider did not publish becomes an unresolved reference at the observed
 // use, just as a missing symbol declaration does.
-func closeCrossRepositoryEdges(merged facts.Set, composed map[string]composedTarget) (facts.Set, int) {
+func closeCrossRepositoryEdges(merged facts.Set, composed map[string]factcache.ComposedTarget) (facts.Set, int) {
 	symbols := make(map[string]facts.Symbol, len(merged.Symbols))
 	for _, symbol := range merged.Symbols {
 		symbols[symbol.Key] = symbol
@@ -1355,14 +1356,6 @@ func closeCrossRepositoryEdges(merged facts.Set, composed map[string]composedTar
 	return merged, dropped
 }
 
-// composedTarget describes a target whose key a unit built from a provider's
-// identity without reading its declaration.
-type composedTarget struct {
-	Repository string
-	Package    string
-	Symbol     string
-}
-
 // unresolvedFromEdge describes a use whose provider does not publish its target.
 //
 // A registered provider gets one entry per use, with the position that was
@@ -1371,7 +1364,7 @@ type composedTarget struct {
 func unresolvedFromEdge(
 	edge facts.Edge,
 	source facts.Symbol,
-	target composedTarget,
+	target factcache.ComposedTarget,
 	observed facts.Evidence,
 ) facts.UnresolvedReference {
 	entry := facts.UnresolvedReference{
@@ -1664,7 +1657,7 @@ type analysisResult struct {
 	// repository without reading their declarations. The merge is the only
 	// place that can tell whether the provider published them, and this is
 	// what lets it say which symbol was missing rather than only how many.
-	composed map[string]composedTarget
+	composed map[string]factcache.ComposedTarget
 	// diagnostics are what the loader said without blocking the pass.
 	diagnostics []string
 	// notRead explains a unit that produced no facts, for the reader of

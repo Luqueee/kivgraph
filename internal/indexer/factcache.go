@@ -22,6 +22,8 @@ import (
 	"github.com/Luqueee/kivgraph/internal/csharploader"
 	"github.com/Luqueee/kivgraph/internal/facts"
 	"github.com/Luqueee/kivgraph/internal/goworkspace"
+	"github.com/Luqueee/kivgraph/internal/indexer/analyzerfingerprint"
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/javaloader"
 	"github.com/Luqueee/kivgraph/internal/mojoloader"
 	"github.com/Luqueee/kivgraph/internal/pythonloader"
@@ -89,26 +91,22 @@ const legacyCacheEntrySuffix = ".json"
 // the graph it publishes looks exactly like a correct one.
 var ErrCacheDiverged = errors.New("fact cache diverged from the analysis")
 
-// inputKind names how an input is fingerprinted, so an entry describes how to
-// re-check itself instead of relying on the reader to remember.
-type inputKind string
-
 const (
 	// inputTree is every source file under a directory, by path and content.
-	inputTree inputKind = "tree"
+	inputTree factcache.InputKind = "tree"
 	// inputFile is one file's content; absent is a fingerprint of its own.
-	inputFile inputKind = "file"
+	inputFile factcache.InputKind = "file"
 	// inputProvider is the package that answers a name, and its content.
 	// A name nobody provides fingerprints as absent, so a provider that
 	// appears later invalidates the entry that resolved without it.
-	inputProvider inputKind = "provider"
+	inputProvider factcache.InputKind = "provider"
 	// inputRegistry is the map of module paths to the repositories that
 	// provide them: what decides whether a reference leaves the repository,
 	// and which repository its edges name. Its name says which registry,
 	// never what the registry said: an input whose recorded name carries
 	// its own value compares against itself and can never invalidate
 	// anything.
-	inputRegistry inputKind = "registry"
+	inputRegistry factcache.InputKind = "registry"
 
 	// goRegistryInput and rustRegistryInput name the two provider maps a
 	// unit can depend on.
@@ -116,13 +114,6 @@ const (
 	rustRegistryInput     = "rust"
 	semanticRegistryInput = "semantic"
 )
-
-// cacheInput is one thing a unit read, and what it looked like.
-type cacheInput struct {
-	Kind        inputKind `json:"kind"`
-	Name        string    `json:"name"`
-	Fingerprint string    `json:"fingerprint"`
-}
 
 // CacheRefusalReason explains why a configured cache did not serve an entry.
 // It is intentionally a small vocabulary: callers can aggregate it without
@@ -142,44 +133,7 @@ const (
 	CacheRefusalExternalInputs CacheRefusalReason = "untracked_external_inputs"
 )
 
-// cacheEntry is the facts of one unit together with every input that produced
-// them. Nothing here is a timestamp: an entry is valid exactly while the
-// fingerprints it recorded still describe the world.
-type cacheEntry struct {
-	Version  int    `json:"version"`
-	Unit     string `json:"unit"`
-	Analyzer string `json:"analyzer"`
-	// AnalyzerParts is what each part of the analyzer looked like when the entry was
-	// written. It says which part moved when the entry is refused, and decides
-	// nothing: Analyzer does.
-	AnalyzerParts map[string]string `json:"analyzer_parts,omitempty"`
-	// LocalAddress is the content address of source and configuration inputs.
-	// Provider and registry inputs are deliberately excluded: they belong to
-	// the resolution context in Unit and must not turn a local fact into a
-	// profile-owned value.
-	LocalAddress string       `json:"local_address"`
-	Inputs       []cacheInput `json:"inputs"`
-
-	Set             facts.Set `json:"set"`
-	NotLoaded       bool      `json:"not_loaded"`
-	LoadDiagnostics int       `json:"load_diagnostics"`
-	Definitions     int       `json:"definitions"`
-	References      int       `json:"references"`
-	Unresolved      int       `json:"unresolved"`
-	Symbols         int       `json:"symbols"`
-	Detail          string    `json:"detail"`
-	// Diagnostics travel with the entry: a warm pass reports what the
-	// loader said about this module just like the pass that read it, or
-	// the warning disappears the second time a graph is built.
-	Diagnostics []string `json:"diagnostics,omitempty"`
-	Requested   []string `json:"requested,omitempty"`
-	// Composed describes the cross-repository targets this unit named. It is a
-	// fact of the analysis, so a served entry has to carry it or the merge
-	// cannot tell a missing provider declaration from a graph it may publish.
-	Composed map[string]composedTarget `json:"composed,omitempty"`
-}
-
-func (entry cacheEntry) result() analysisResult {
+func cacheEntryResult(entry factcache.Entry) analysisResult {
 	return analysisResult{
 		set:             entry.Set,
 		notLoaded:       entry.NotLoaded,
@@ -292,7 +246,7 @@ func newFactCache(options FullOptions) (*factCache, error) {
 		trees:     newFingerprintMemo(),
 		refusals:  make(map[CacheRefusalReason]int),
 
-		analyzerParts:   analyzerPartsOf(analyzer),
+		analyzerParts:   analyzerfingerprint.PartsOf(analyzer),
 		analyzerChanges: make(map[string]int),
 	}, nil
 }
@@ -329,8 +283,8 @@ func (cache *factCache) report() CacheReport {
 }
 
 // noteAnalyzerChange records which parts of the analyzer a refused entry differs in.
-func (cache *factCache) noteAnalyzerChange(entry cacheEntry) {
-	changed := changedAnalyzerParts(entry.AnalyzerParts, cache.analyzerParts)
+func (cache *factCache) noteAnalyzerChange(entry factcache.Entry) {
+	changed := analyzerfingerprint.Changed(entry.AnalyzerParts, cache.analyzerParts)
 	cache.refusalMutex.Lock()
 	for _, part := range changed {
 		cache.analyzerChanges[part]++
@@ -384,7 +338,7 @@ func (cache *factCache) analyse(
 	}
 	if found && cache.mode == CacheOn {
 		cache.hits.Add(1)
-		return entry.result(), nil
+		return cacheEntryResult(entry), nil
 	}
 
 	result, err := analyseUnit(ctx, options, unit, inputs)
@@ -392,7 +346,7 @@ func (cache *factCache) analyse(
 		return analysisResult{}, err
 	}
 	if found && cache.mode == CacheVerify {
-		if err := sameFacts(entry.result(), result); err != nil {
+		if err := sameFacts(cacheEntryResult(entry), result); err != nil {
 			return analysisResult{}, fmt.Errorf("%w: unit %s: %w", ErrCacheDiverged, identity, err)
 		}
 		cache.verified.Add(1)
@@ -420,40 +374,40 @@ func (cache *factCache) analyse(
 
 // load reads the entry for a unit and validates every input it recorded. A
 // single mismatch is a miss; so is anything unreadable.
-func (cache *factCache) load(identity, localAddress string) (cacheEntry, bool, CacheRefusalReason) {
+func (cache *factCache) load(identity, localAddress string) (factcache.Entry, bool, CacheRefusalReason) {
 	data, err := os.ReadFile(cache.path(identity, localAddress))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return cacheEntry{}, false, CacheRefusalNoEntry
+			return factcache.Entry{}, false, CacheRefusalNoEntry
 		}
-		return cacheEntry{}, false, CacheRefusalUnreadable
+		return factcache.Entry{}, false, CacheRefusalUnreadable
 	}
-	entry, err := decodeCacheEntry(data)
+	entry, err := factcache.Decode(data)
 	if err != nil {
-		if errors.Is(err, errCacheEntryIncompatible) {
-			return cacheEntry{}, false, CacheRefusalIncompatible
+		if errors.Is(err, factcache.ErrIncompatible) {
+			return factcache.Entry{}, false, CacheRefusalIncompatible
 		}
-		return cacheEntry{}, false, CacheRefusalMalformed
+		return factcache.Entry{}, false, CacheRefusalMalformed
 	}
 	if entry.Version != cacheEntryVersion || entry.Unit != identity {
-		return cacheEntry{}, false, CacheRefusalIncompatible
+		return factcache.Entry{}, false, CacheRefusalIncompatible
 	}
 	if entry.Analyzer != cache.analyzer {
 		cache.noteAnalyzerChange(entry)
-		return cacheEntry{}, false, CacheRefusalAnalyzer
+		return factcache.Entry{}, false, CacheRefusalAnalyzer
 	}
 	if entry.LocalAddress != localAddress {
-		return cacheEntry{}, false, CacheRefusalLocalContent
+		return factcache.Entry{}, false, CacheRefusalLocalContent
 	}
 	for _, input := range entry.Inputs {
 		if cache.fingerprint(input.Kind, input.Name) != input.Fingerprint {
 			switch input.Kind {
 			case inputProvider:
-				return cacheEntry{}, false, CacheRefusalDependency
+				return factcache.Entry{}, false, CacheRefusalDependency
 			case inputRegistry:
-				return cacheEntry{}, false, CacheRefusalRegistry
+				return factcache.Entry{}, false, CacheRefusalRegistry
 			default:
-				return cacheEntry{}, false, CacheRefusalLocalContent
+				return factcache.Entry{}, false, CacheRefusalLocalContent
 			}
 		}
 	}
@@ -475,7 +429,7 @@ func (cache *factCache) store(
 	inputs analysisInputs,
 	result analysisResult,
 ) {
-	entry := cacheEntry{
+	entry := factcache.Entry{
 		Version:         cacheEntryVersion,
 		Unit:            identity,
 		Analyzer:        cache.analyzer,
@@ -494,7 +448,7 @@ func (cache *factCache) store(
 		Requested:       requestedPackages(result),
 		Composed:        result.composed,
 	}
-	data := encodeCacheEntry(entry)
+	data := factcache.Encode(entry)
 	path := cache.path(identity, localAddress)
 	staged := filepath.Join(cache.staging, filepath.Base(path))
 	if !cache.write(staged, data) {
@@ -726,10 +680,10 @@ func (cache *factCache) describeInputs(
 	options FullOptions,
 	inputs analysisInputs,
 	result analysisResult,
-) []cacheInput {
-	described := make([]cacheInput, 0, 8)
-	add := func(kind inputKind, name string) {
-		described = append(described, cacheInput{
+) []factcache.Input {
+	described := make([]factcache.Input, 0, 8)
+	add := func(kind factcache.InputKind, name string) {
+		described = append(described, factcache.Input{
 			Kind: kind, Name: name, Fingerprint: cache.fingerprint(kind, name),
 		})
 	}
@@ -830,7 +784,7 @@ func (cache *factCache) describeInputs(
 // fingerprint answers what an input looks like right now. Anything missing,
 // unreadable or unknown fingerprints as absent, which never matches a
 // fingerprint taken from something that was there.
-func (cache *factCache) fingerprint(kind inputKind, name string) string {
+func (cache *factCache) fingerprint(kind factcache.InputKind, name string) string {
 	switch kind {
 	case inputTree:
 		return cache.trees.tree(name)
@@ -1157,30 +1111,30 @@ func observeAnalyzer(options FullOptions) (string, map[string]string, error) {
 	// Asked while everything else is hashed: it starts a process, and is read last.
 	dartAnalyzer := make(chan string, 1)
 	go func() { dartAnalyzer <- dartAnalyzerFingerprint(options) }()
-	hash := newAnalyzerBuilder()
-	hash.part(analyzerPartResolver)
-	hash.printf("entry=%d\x00", cacheEntryVersion)
-	hash.printf("resolver=%s\x00", strings.TrimSpace(options.ResolverVersion))
-	hash.part(analyzerPartGo)
+	hash := analyzerfingerprint.NewBuilder()
+	hash.Part(analyzerfingerprint.PartResolver)
+	hash.Printf("entry=%d\x00", cacheEntryVersion)
+	hash.Printf("resolver=%s\x00", strings.TrimSpace(options.ResolverVersion))
+	hash.Part(analyzerfingerprint.PartGo)
 	cgo := "default"
 	if options.GoCGOEnabled != nil {
 		cgo = fmt.Sprintf("%t", *options.GoCGOEnabled)
 	}
-	hash.printf("tests=%t\x00network=%t\x00goos=%s\x00goarch=%s\x00cgo=%s\x00", options.IncludeTests, options.GoAllowNetwork, strings.TrimSpace(options.GoOS), strings.TrimSpace(options.GoARCH), cgo)
+	hash.Printf("tests=%t\x00network=%t\x00goos=%s\x00goarch=%s\x00cgo=%s\x00", options.IncludeTests, options.GoAllowNetwork, strings.TrimSpace(options.GoOS), strings.TrimSpace(options.GoARCH), cgo)
 	tags := append([]string(nil), options.GoBuildTags...)
 	sort.Strings(tags)
-	hash.printf("tags=%s\x00", strings.Join(tags, ","))
-	hash.part(analyzerPartTypeScript)
+	hash.Printf("tags=%s\x00", strings.Join(tags, ","))
+	hash.Part(analyzerfingerprint.PartTypeScript)
 	// A pass with unclaimed sources on reads files a pass with it off never
 	// looked at, so an entry from one analyser is not the other's.
-	hash.printf("worker=%s\x00ts-unclaimed=%t\x00",
+	hash.Printf("worker=%s\x00ts-unclaimed=%t\x00",
 		strings.TrimSpace(options.TypeScriptWorker), options.TypeScriptIncludeUnclaimedSources)
-	hash.part(analyzerPartPython)
-	hash.printf("python=%s\x00python-analyzer=%s\x00python-mode=%s\x00python-path=%s\x00python-tests=%t\x00python-generated=%t\x00python-external=%t\x00", strings.TrimSpace(options.PythonIndexer), strings.TrimSpace(options.PythonAnalyzer), strings.TrimSpace(options.PythonAnalyzerMode), strings.TrimSpace(options.PythonPath), options.PythonIncludeTests, options.PythonIncludeGenerated, options.PythonIncludeExternal)
-	hash.part(analyzerPartDart)
-	hash.printf("dart=%s\x00dart-sdk=%s\x00dart-generated=%t\x00dart-tests=%t\x00dart-external=%t\x00dart-sdk-index=%t\x00dart-package-config=%s\x00dart-wait=%t\x00dart-time=%s\x00", strings.TrimSpace(options.DartAnalyzer), strings.TrimSpace(options.DartSDKPath), options.DartIncludeGenerated, options.DartIncludeTests, options.DartIncludeExternal, options.DartIncludeSDK, strings.TrimSpace(options.DartPackageConfig), options.DartWaitForAnalysis, options.DartMaximumAnalysisTime)
-	hash.part(analyzerPartJava)
-	hash.printf("java=%s\x00java-build-tool=%s\x00java-tests=%t\x00java-generated=%t\x00java-target=%s\x00",
+	hash.Part(analyzerfingerprint.PartPython)
+	hash.Printf("python=%s\x00python-analyzer=%s\x00python-mode=%s\x00python-path=%s\x00python-tests=%t\x00python-generated=%t\x00python-external=%t\x00", strings.TrimSpace(options.PythonIndexer), strings.TrimSpace(options.PythonAnalyzer), strings.TrimSpace(options.PythonAnalyzerMode), strings.TrimSpace(options.PythonPath), options.PythonIncludeTests, options.PythonIncludeGenerated, options.PythonIncludeExternal)
+	hash.Part(analyzerfingerprint.PartDart)
+	hash.Printf("dart=%s\x00dart-sdk=%s\x00dart-generated=%t\x00dart-tests=%t\x00dart-external=%t\x00dart-sdk-index=%t\x00dart-package-config=%s\x00dart-wait=%t\x00dart-time=%s\x00", strings.TrimSpace(options.DartAnalyzer), strings.TrimSpace(options.DartSDKPath), options.DartIncludeGenerated, options.DartIncludeTests, options.DartIncludeExternal, options.DartIncludeSDK, strings.TrimSpace(options.DartPackageConfig), options.DartWaitForAnalysis, options.DartMaximumAnalysisTime)
+	hash.Part(analyzerfingerprint.PartJava)
+	hash.Printf("java=%s\x00java-build-tool=%s\x00java-tests=%t\x00java-generated=%t\x00java-target=%s\x00",
 		strings.TrimSpace(options.JavaIndexerCommand), strings.TrimSpace(options.JavaBuildTool),
 		options.JavaIncludeTests, options.JavaIncludeGenerated,
 		strings.TrimSpace(options.JavaTargetDirectory))
@@ -1200,26 +1154,26 @@ func observeAnalyzer(options FullOptions) (string, map[string]string, error) {
 	// the fact cache was off, silently, on every machine without scip-java.
 	// A Java repository on such a machine is isolated by analyzerNotInstalled
 	// and its facts are never stored, so there is nothing to serve wrongly.
-	hash.printf("java-indexer=%s\x00", javaIndexerFingerprint(options))
-	hash.part(analyzerPartCSharp)
-	hash.printf("csharp=%s\x00csharp-project=%s\x00csharp-tests=%t\x00csharp-generated=%t\x00csharp-restore=%t\x00csharp-target=%s\x00",
+	hash.Printf("java-indexer=%s\x00", javaIndexerFingerprint(options))
+	hash.Part(analyzerfingerprint.PartCSharp)
+	hash.Printf("csharp=%s\x00csharp-project=%s\x00csharp-tests=%t\x00csharp-generated=%t\x00csharp-restore=%t\x00csharp-target=%s\x00",
 		strings.TrimSpace(options.CSharpIndexerCommand), strings.TrimSpace(options.CSharpProject),
 		options.CSharpIncludeTests, options.CSharpIncludeGenerated, options.CSharpSkipRestore,
 		strings.TrimSpace(options.CSharpTargetDirectory))
-	hash.printf("csharp-indexer=%s\x00", cSharpIndexerFingerprint(options))
+	hash.Printf("csharp-indexer=%s\x00", cSharpIndexerFingerprint(options))
 	if len(repositoriesForLanguage(options.Repositories, string(facts.LanguageMojo))) != 0 {
-		hash.part(analyzerPartMojo)
+		hash.Part(analyzerfingerprint.PartMojo)
 		command := strings.TrimSpace(options.MojoAnalyzerCommand)
 		resolved, err := mojoloader.ResolveCommand(command)
 		fingerprint := "absent"
 		if err == nil {
 			fingerprint = fileFingerprint(resolved)
 		}
-		hash.printf("mojo=%s\x00mojo-analyzer=%s\x00", command, fingerprint)
+		hash.Printf("mojo=%s\x00mojo-analyzer=%s\x00", command, fingerprint)
 	}
-	hash.part(analyzerPartPython)
-	hash.printf("python-worker=%s\x00", pythonProducerFingerprint(options))
-	hash.part(analyzerPartBinary)
+	hash.Part(analyzerfingerprint.PartPython)
+	hash.Printf("python-worker=%s\x00", pythonProducerFingerprint(options))
+	hash.Part(analyzerfingerprint.PartBinary)
 	executable, err := os.Executable()
 	if err != nil {
 		return "", nil, fmt.Errorf("resolve Kivgraph executable: %w", err)
@@ -1228,21 +1182,21 @@ func observeAnalyzer(options FullOptions) (string, map[string]string, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("digest Kivgraph executable: %w", err)
 	}
-	hash.printf("binary=%s\x00", binaryDigest)
-	hash.part(analyzerPartGo)
+	hash.Printf("binary=%s\x00", binaryDigest)
+	hash.Part(analyzerfingerprint.PartGo)
 	goEnvironment, err := goEnvironmentFingerprint()
 	if err != nil {
 		return "", nil, err
 	}
-	hash.printf("goenv=%s\x00", goEnvironment)
-	hash.part(analyzerPartRust)
-	hash.printf("rust=%s\x00", rustAnalysisFingerprint(options))
-	hash.part(analyzerPartTypeScript)
-	hash.printf("tsworker=%s\x00", typeScriptWorkerFingerprint(options))
-	hash.part(analyzerPartDart)
-	hash.printf("dart-analyzer=%s\x00", <-dartAnalyzer)
-	fingerprint, parts := hash.fingerprint(), hash.summary()
-	rememberAnalyzerParts(fingerprint, parts)
+	hash.Printf("goenv=%s\x00", goEnvironment)
+	hash.Part(analyzerfingerprint.PartRust)
+	hash.Printf("rust=%s\x00", rustAnalysisFingerprint(options))
+	hash.Part(analyzerfingerprint.PartTypeScript)
+	hash.Printf("tsworker=%s\x00", typeScriptWorkerFingerprint(options))
+	hash.Part(analyzerfingerprint.PartDart)
+	hash.Printf("dart-analyzer=%s\x00", <-dartAnalyzer)
+	fingerprint, parts := hash.Fingerprint(), hash.Summary()
+	analyzerfingerprint.Remember(fingerprint, parts)
 	return fingerprint, parts, nil
 }
 

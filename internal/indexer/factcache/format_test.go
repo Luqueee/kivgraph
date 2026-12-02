@@ -1,4 +1,4 @@
-package indexer
+package factcache
 
 import (
 	"bytes"
@@ -17,11 +17,11 @@ import (
 // richEntry has every kind of value a cache entry holds: strings that repeat and
 // strings that do not, numbers of both signs, bools, nested slices, maps, and the
 // two ways a slice can be empty.
-func richEntry() cacheEntry {
+func richEntry() Entry {
 	repository := facts.RepositoryKey("acme/widgets")
 	file := facts.FileKey(repository, "widgets.go")
-	return cacheEntry{
-		Version:      cacheEntryVersion,
+	return Entry{
+		Version:      5,
 		Unit:         "go\x00acme\x00/work/acme\x00example.com/acme",
 		Analyzer:     "analyzer",
 		LocalAddress: "local",
@@ -29,7 +29,7 @@ func richEntry() cacheEntry {
 			"go":       "go1.26",
 			"resolver": "0.10.2",
 		},
-		Inputs: []cacheInput{{Kind: inputFile, Name: "go.mod", Fingerprint: "abc"}, {Kind: inputProvider, Name: "p", Fingerprint: "absent"}},
+		Inputs: []Input{{Kind: "file", Name: "go.mod", Fingerprint: "abc"}, {Kind: "provider", Name: "p", Fingerprint: "absent"}},
 		Set: facts.Set{
 			Repositories: []facts.Repository{{Key: repository, Name: "acme/widgets", RootPath: "/work/acme", Languages: []facts.Language{facts.LanguageGo}, Dirty: true}},
 			Files:        []facts.File{{Key: file, RepositoryKey: repository, Path: "widgets.go", Language: facts.LanguageGo, Generated: true}},
@@ -45,7 +45,7 @@ func richEntry() cacheEntry {
 		LoadDiagnostics: -2,
 		Detail:          "naïve — 数据\x00",
 		Diagnostics:     []string{"one", "one", ""},
-		Composed:        map[string]composedTarget{"k": {Repository: "r", Package: "p", Symbol: "s"}},
+		Composed:        map[string]ComposedTarget{"k": {Repository: "r", Package: "p", Symbol: "s"}},
 	}
 }
 
@@ -54,11 +54,11 @@ func richEntry() cacheEntry {
 // stored entry with a fresh analysis by what they marshal to, and those two
 // differ by it.
 func TestCacheEntryRoundTripsEveryKindOfValue(t *testing.T) {
-	for name, entry := range map[string]cacheEntry{
+	for name, entry := range map[string]Entry{
 		"a rich entry": richEntry(),
 		"nothing":      {},
 	} {
-		got, err := decodeCacheEntry(encodeCacheEntry(entry))
+		got, err := Decode(Encode(entry))
 		if err != nil {
 			t.Fatalf("%s: decode error = %v", name, err)
 		}
@@ -66,7 +66,7 @@ func TestCacheEntryRoundTripsEveryKindOfValue(t *testing.T) {
 			t.Errorf("%s: round trip changed the entry\n got %#v\nwant %#v", name, got, entry)
 		}
 	}
-	got, err := decodeCacheEntry(encodeCacheEntry(richEntry()))
+	got, err := Decode(Encode(richEntry()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestCacheEntryBytesDoNotDependOnMapOrder(t *testing.T) {
 		second.AnalyzerParts[keys[index]] = keys[index] + "v"
 	}
 	for range 20 {
-		if !bytes.Equal(encodeCacheEntry(first), encodeCacheEntry(second)) {
+		if !bytes.Equal(Encode(first), Encode(second)) {
 			t.Fatal("the same entry encoded to different bytes")
 		}
 	}
@@ -100,7 +100,7 @@ func TestCacheEntryBytesDoNotDependOnMapOrder(t *testing.T) {
 // that size could not have filled: each way for the bytes to be wrong is a
 // refusal. The entries are damaged at every length and at every byte.
 func TestCacheEntryRefusesEveryDamagedForm(t *testing.T) {
-	valid := encodeCacheEntry(richEntry())
+	valid := Encode(richEntry())
 
 	for name, data := range map[string][]byte{
 		"nothing":         nil,
@@ -111,13 +111,13 @@ func TestCacheEntryRefusesEveryDamagedForm(t *testing.T) {
 		"a header only":   valid[:len(cacheEntryMagic)+cacheFingerprintBytes],
 		"no body":         valid[:bytes.Index(valid, []byte("naïve"))],
 	} {
-		if _, err := decodeCacheEntry(data); !errors.Is(err, errCacheEntryMalformed) {
-			t.Errorf("%s: error = %v, want errCacheEntryMalformed", name, err)
+		if _, err := Decode(data); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: error = %v, want ErrMalformed", name, err)
 		}
 	}
 
 	for length := range len(valid) {
-		if _, err := decodeCacheEntry(valid[:length]); err == nil {
+		if _, err := Decode(valid[:length]); err == nil {
 			t.Fatalf("an entry cut at %d of %d bytes was accepted", length, len(valid))
 		}
 	}
@@ -127,7 +127,7 @@ func TestCacheEntryRefusesEveryDamagedForm(t *testing.T) {
 		damaged[position] ^= 0xff
 		// Whatever it decodes to, it must come back: a flipped byte inside a
 		// string is still a well formed entry, and what is not must be an error.
-		_, _ = decodeCacheEntry(damaged)
+		_, _ = Decode(damaged)
 	}
 }
 
@@ -135,7 +135,7 @@ func TestCacheEntryRefusesEveryDamagedForm(t *testing.T) {
 // remain, so an entry of a few hundred bytes cannot claim a billion strings or a
 // billion elements.
 func TestCacheEntryRefusesALengthTheFileCouldNotHold(t *testing.T) {
-	valid := encodeCacheEntry(cacheEntry{})
+	valid := Encode(Entry{})
 	headerEnd := len(cacheEntryMagic) + cacheFingerprintBytes
 
 	huge := binary.AppendUvarint(nil, 1<<40)
@@ -163,35 +163,35 @@ func TestCacheEntryRefusesALengthTheFileCouldNotHold(t *testing.T) {
 			return append(data, 0)               // and the body wants string 0
 		},
 	} {
-		if _, err := decodeCacheEntry(mutate()); !errors.Is(err, errCacheEntryMalformed) {
-			t.Errorf("%s: error = %v, want errCacheEntryMalformed", name, err)
+		if _, err := Decode(mutate()); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: error = %v, want ErrMalformed", name, err)
 		}
 	}
 }
 
 // A bool is one byte of 0 or 1, and nothing else is a value.
 func TestCacheEntryRefusesABoolThatIsNeitherValue(t *testing.T) {
-	valid := encodeCacheEntry(cacheEntry{NotLoaded: true})
+	valid := Encode(Entry{NotLoaded: true})
 	// NotLoaded is the one byte of 1 in an otherwise empty entry's body; no other
 	// bool is true, so the last 1 in the file is it.
 	position := bytes.LastIndexByte(valid, 1)
 	damaged := append([]byte(nil), valid...)
 	damaged[position] = 2
-	if _, err := decodeCacheEntry(damaged); !errors.Is(err, errCacheEntryMalformed) {
-		t.Fatalf("a bool of 2: error = %v, want errCacheEntryMalformed", err)
+	if _, err := Decode(damaged); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("a bool of 2: error = %v, want ErrMalformed", err)
 	}
 }
 
 // The structure is part of the file: an entry written by a build whose facts had
 // another shape is refused as incompatible, never decoded into the wrong fields.
 func TestCacheEntryOfAnotherStructureIsIncompatibleAndNotMalformed(t *testing.T) {
-	valid := encodeCacheEntry(richEntry())
+	valid := Encode(richEntry())
 	for position := len(cacheEntryMagic); position < len(cacheEntryMagic)+cacheFingerprintBytes; position++ {
 		damaged := append([]byte(nil), valid...)
 		damaged[position] ^= 1
-		_, err := decodeCacheEntry(damaged)
-		if !errors.Is(err, errCacheEntryIncompatible) || errors.Is(err, errCacheEntryMalformed) {
-			t.Fatalf("a structure that differs at byte %d: error = %v, want errCacheEntryIncompatible", position, err)
+		_, err := Decode(damaged)
+		if !errors.Is(err, ErrIncompatible) || errors.Is(err, ErrMalformed) {
+			t.Fatalf("a structure that differs at byte %d: error = %v, want ErrIncompatible", position, err)
 		}
 	}
 }
@@ -283,10 +283,46 @@ func TestPlanEntryNodeRefusesATypeItCannotStore(t *testing.T) {
 // of it is a function of its shape.
 func TestTheCacheEntryHasAPlan(t *testing.T) {
 	if entryPlan == nil || len(entryPlan.fields) == 0 {
-		t.Fatal("cacheEntry has no plan")
+		t.Fatal("Entry has no plan")
 	}
-	if strings.Count(describeEntryType(reflect.TypeFor[cacheEntry]()), "struct{") < 5 {
-		t.Fatalf("the description of cacheEntry does not reach the facts: %s", describeEntryType(reflect.TypeFor[cacheEntry]()))
+	if strings.Count(describeEntryType(reflect.TypeFor[Entry]()), "struct{") < 5 {
+		t.Fatalf("the description of Entry does not reach the facts: %s", describeEntryType(reflect.TypeFor[Entry]()))
+	}
+}
+
+// The original entry shape determines the on-disk fingerprint and field order.
+func TestEntryRetainsOriginalStructure(t *testing.T) {
+	type input struct {
+		Kind        string
+		Name        string
+		Fingerprint string
+	}
+	type target struct {
+		Repository string
+		Package    string
+		Symbol     string
+	}
+	type original struct {
+		Version         int
+		Unit            string
+		Analyzer        string
+		AnalyzerParts   map[string]string
+		LocalAddress    string
+		Inputs          []input
+		Set             facts.Set
+		NotLoaded       bool
+		LoadDiagnostics int
+		Definitions     int
+		References      int
+		Unresolved      int
+		Symbols         int
+		Detail          string
+		Diagnostics     []string
+		Requested       []string
+		Composed        map[string]target
+	}
+	if got, want := describeEntryType(reflect.TypeFor[Entry]()), describeEntryType(reflect.TypeFor[original]()); got != want {
+		t.Fatalf("entry structure changed:\n got %s\nwant %s", got, want)
 	}
 }
 
@@ -294,7 +330,7 @@ func TestTheCacheEntryHasAPlan(t *testing.T) {
 // only against what memory allows would let a few bytes ask for a million of
 // them: it is checked against what the bytes that remain could hold.
 func TestCacheEntryRefusesASliceLongerThanTheBytesThatRemain(t *testing.T) {
-	valid := encodeCacheEntry(cacheEntry{Diagnostics: []string{"a"}})
+	valid := Encode(Entry{Diagnostics: []string{"a"}})
 	// The body ends with the diagnostics -- a stored length of 2, which is one
 	// element, and its string -- then the two nil collections that follow it.
 	at := len(valid) - 4
@@ -305,10 +341,10 @@ func TestCacheEntryRefusesASliceLongerThanTheBytesThatRemain(t *testing.T) {
 	damaged = append(damaged, valid[at+1:]...)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_, err := decodeCacheEntry(damaged)
+	_, err := Decode(damaged)
 	runtime.ReadMemStats(&after)
-	if !errors.Is(err, errCacheEntryMalformed) {
-		t.Fatalf("a slice of five million strings in four bytes: error = %v, want errCacheEntryMalformed", err)
+	if !errors.Is(err, ErrMalformed) {
+		t.Fatalf("a slice of five million strings in four bytes: error = %v, want ErrMalformed", err)
 	}
 	// Refused is not enough: the slice of five million strings is eighty megabytes,
 	// and the point of checking the length is never to allocate it.
@@ -328,15 +364,15 @@ func TestReadEntryUnitReadsTheHeaderAndNothingElse(t *testing.T) {
 		}
 		return path
 	}
-	valid := encodeCacheEntry(richEntry())
+	valid := Encode(richEntry())
 	headerEnd := len(cacheEntryMagic) + cacheFingerprintBytes
 
-	if unit, ok := readEntryUnit(write("valid", valid)); !ok || unit != richEntry().Unit {
-		t.Errorf("readEntryUnit(valid) = %q, %v, want %q", unit, ok, richEntry().Unit)
+	if unit, ok := ReadUnit(write("valid", valid)); !ok || unit != richEntry().Unit {
+		t.Errorf("ReadUnit(valid) = %q, %v, want %q", unit, ok, richEntry().Unit)
 	}
 	// Only the header is read: the facts after it are not needed.
-	if unit, ok := readEntryUnit(write("header-only", valid[:headerEnd+1+len(richEntry().Unit)])); !ok || unit != richEntry().Unit {
-		t.Errorf("readEntryUnit(header only) = %q, %v, want %q", unit, ok, richEntry().Unit)
+	if unit, ok := ReadUnit(write("header-only", valid[:headerEnd+1+len(richEntry().Unit)])); !ok || unit != richEntry().Unit {
+		t.Errorf("ReadUnit(header only) = %q, %v, want %q", unit, ok, richEntry().Unit)
 	}
 	for name, data := range map[string][]byte{
 		"empty":             nil,
@@ -348,11 +384,11 @@ func TestReadEntryUnitReadsTheHeaderAndNothingElse(t *testing.T) {
 		"a unit too long":   append(append([]byte(nil), valid[:headerEnd]...), binary.AppendUvarint(nil, cacheMaximumUnitBytes+1)...),
 		"no length at all":  valid[:headerEnd],
 	} {
-		if unit, ok := readEntryUnit(write(name, data)); ok {
-			t.Errorf("%s: readEntryUnit = %q, true, want no unit", name, unit)
+		if unit, ok := ReadUnit(write(name, data)); ok {
+			t.Errorf("%s: ReadUnit = %q, true, want no unit", name, unit)
 		}
 	}
-	if _, ok := readEntryUnit(filepath.Join(directory, "missing")); ok {
+	if _, ok := ReadUnit(filepath.Join(directory, "missing")); ok {
 		t.Error("a file that is not there has a unit")
 	}
 }
@@ -360,18 +396,18 @@ func TestReadEntryUnitReadsTheHeaderAndNothingElse(t *testing.T) {
 // Whatever bytes it is given, the decoder returns: an error, or an entry that
 // stores and reads back as itself.
 func FuzzDecodeCacheEntry(f *testing.F) {
-	valid := encodeCacheEntry(richEntry())
+	valid := Encode(richEntry())
 	f.Add(valid)
 	f.Add(valid[:len(valid)/2])
-	f.Add(encodeCacheEntry(cacheEntry{}))
+	f.Add(Encode(Entry{}))
 	f.Add([]byte(cacheEntryMagic))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		entry, err := decodeCacheEntry(data)
+		entry, err := Decode(data)
 		if err != nil {
 			return
 		}
-		again, err := decodeCacheEntry(encodeCacheEntry(entry))
+		again, err := Decode(Encode(entry))
 		if err != nil || !reflect.DeepEqual(again, entry) {
 			t.Fatalf("an entry that decoded did not survive being stored again: %v", err)
 		}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Luqueee/kivgraph/internal/executable"
 	"github.com/Luqueee/kivgraph/internal/facts"
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/testsupport"
 	"github.com/Luqueee/kivgraph/internal/workspace"
 )
@@ -529,7 +530,7 @@ func poisonCacheEntry(t *testing.T, directory string) {
 		if err != nil {
 			t.Fatalf("ReadFile(%q) error = %v", path, err)
 		}
-		entry, err := decodeCacheEntry(data)
+		entry, err := factcache.Decode(data)
 		if err != nil {
 			t.Fatalf("decode %q error = %v", path, err)
 		}
@@ -538,7 +539,7 @@ func poisonCacheEntry(t *testing.T, directory string) {
 		}
 		entry.Set.Symbols = entry.Set.Symbols[:len(entry.Set.Symbols)-1]
 		entry.Set.Edges = nil
-		rewritten := encodeCacheEntry(entry)
+		rewritten := factcache.Encode(entry)
 		if err := os.WriteFile(path, rewritten, 0o600); err != nil {
 			t.Fatalf("WriteFile(%q) error = %v", path, err)
 		}
@@ -588,24 +589,24 @@ func TestFactCacheReportsRefusalReasons(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ReadFile() error = %v", err)
 			}
-			data[len(cacheEntryMagic)] ^= 0xff
+			data[len("KVFE")] ^= 0xff
 			if err := os.WriteFile(path, data, 0o600); err != nil {
 				t.Fatalf("WriteFile() error = %v", err)
 			}
 		}, want: CacheRefusalIncompatible},
-		{name: "incompatible", mutate: mutateCacheEntry(func(entry *cacheEntry) {
+		{name: "incompatible", mutate: mutateCacheEntry(func(entry *factcache.Entry) {
 			entry.Version = cacheEntryVersion - 1
 		}), want: CacheRefusalIncompatible},
-		{name: "analyzer", mutate: mutateCacheEntry(func(entry *cacheEntry) {
+		{name: "analyzer", mutate: mutateCacheEntry(func(entry *factcache.Entry) {
 			entry.Analyzer = "other-analyzer"
 		}), want: CacheRefusalAnalyzer},
-		{name: "local address", mutate: mutateCacheEntry(func(entry *cacheEntry) {
+		{name: "local address", mutate: mutateCacheEntry(func(entry *factcache.Entry) {
 			entry.LocalAddress = "other-local"
 		}), want: CacheRefusalLocalContent},
-		{name: "dependency", mutate: mutateCacheEntry(func(entry *cacheEntry) {
-			entry.Inputs = append(entry.Inputs, cacheInput{Kind: inputProvider, Name: "provider", Fingerprint: "present"})
+		{name: "dependency", mutate: mutateCacheEntry(func(entry *factcache.Entry) {
+			entry.Inputs = append(entry.Inputs, factcache.Input{Kind: inputProvider, Name: "provider", Fingerprint: "present"})
 		}), want: CacheRefusalDependency},
-		{name: "registry", mutate: mutateCacheEntry(func(entry *cacheEntry) {
+		{name: "registry", mutate: mutateCacheEntry(func(entry *factcache.Entry) {
 			for index := range entry.Inputs {
 				if entry.Inputs[index].Kind == inputRegistry {
 					entry.Inputs[index].Fingerprint = "stale"
@@ -613,8 +614,8 @@ func TestFactCacheReportsRefusalReasons(t *testing.T) {
 				}
 			}
 		}), want: CacheRefusalRegistry},
-		{name: "local input", mutate: mutateCacheEntry(func(entry *cacheEntry) {
-			entry.Inputs = append(entry.Inputs, cacheInput{Kind: inputFile, Name: "missing", Fingerprint: "present"})
+		{name: "local input", mutate: mutateCacheEntry(func(entry *factcache.Entry) {
+			entry.Inputs = append(entry.Inputs, factcache.Input{Kind: inputFile, Name: "missing", Fingerprint: "present"})
 		}), want: CacheRefusalLocalContent},
 		{name: "valid", valid: true},
 	}
@@ -658,7 +659,7 @@ func cacheEntryForFixture(t *testing.T, fixture *cachedFixture) string {
 		if err != nil {
 			continue
 		}
-		cached, err := decodeCacheEntry(data)
+		cached, err := factcache.Decode(data)
 		if err != nil {
 			continue
 		}
@@ -670,19 +671,19 @@ func cacheEntryForFixture(t *testing.T, fixture *cachedFixture) string {
 	return ""
 }
 
-func mutateCacheEntry(mutate func(*cacheEntry)) func(*testing.T, string) {
+func mutateCacheEntry(mutate func(*factcache.Entry)) func(*testing.T, string) {
 	return func(t *testing.T, path string) {
 		t.Helper()
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("ReadFile(%q) for %q error = %v", path, t.Name(), err)
 		}
-		entry, err := decodeCacheEntry(data)
+		entry, err := factcache.Decode(data)
 		if err != nil {
 			t.Fatalf("decode %q for %q error = %v", path, t.Name(), err)
 		}
 		mutate(&entry)
-		data = encodeCacheEntry(entry)
+		data = factcache.Encode(entry)
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatalf("WriteFile(%q) for %q error = %v", path, t.Name(), err)
 		}

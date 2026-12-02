@@ -10,6 +10,7 @@ import (
 
 	"github.com/Luqueee/kivgraph/internal/dartloader"
 	"github.com/Luqueee/kivgraph/internal/executable"
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 )
 
 // dartProviderRoots are the roots of the registered repositories whose files a Dart
@@ -27,7 +28,7 @@ import (
 // The unit's address takes the first of them, which are known before it is analysed,
 // so a provider that appears is another address; the entry records the second as
 // inputs to check when it is served.
-func dartProviderRoots(unit analysisUnit, options FullOptions, composed map[string]composedTarget) []string {
+func dartProviderRoots(unit analysisUnit, options FullOptions, composed map[string]factcache.ComposedTarget) []string {
 	own := unit.repository.RealPath
 	if own == "" {
 		own = unit.repository.Path

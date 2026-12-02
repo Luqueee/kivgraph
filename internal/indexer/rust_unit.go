@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/Luqueee/kivgraph/internal/facts"
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/rustloader"
 	"github.com/Luqueee/kivgraph/internal/syntax"
 	"github.com/Luqueee/kivgraph/internal/workspace"
@@ -229,8 +230,8 @@ func indexRustWorkspace(
 // another repository. The key was built from the provider's identity without
 // reading its declaration, so if the provider turns out not to publish it, this
 // is the only description of what was requested.
-func composedRustTargets(analysis rustloader.Analysis) map[string]composedTarget {
-	targets := make(map[string]composedTarget)
+func composedRustTargets(analysis rustloader.Analysis) map[string]factcache.ComposedTarget {
+	targets := make(map[string]factcache.ComposedTarget)
 	for _, reference := range analysis.References {
 		if reference.TargetRepository == "" || reference.TargetKey == "" {
 			continue
@@ -238,7 +239,7 @@ func composedRustTargets(analysis rustloader.Analysis) map[string]composedTarget
 		if _, exists := targets[reference.TargetKey]; exists {
 			continue
 		}
-		targets[reference.TargetKey] = composedTarget{
+		targets[reference.TargetKey] = factcache.ComposedTarget{
 			Repository: reference.TargetRepository,
 			Package:    reference.TargetCrate.Name,
 			Symbol:     reference.TargetQualifiedName,
@@ -251,7 +252,7 @@ func composedRustTargets(analysis rustloader.Analysis) map[string]composedTarget
 		if _, exists := targets[relation.TargetKey]; exists {
 			continue
 		}
-		targets[relation.TargetKey] = composedTarget{
+		targets[relation.TargetKey] = factcache.ComposedTarget{
 			Repository: relation.TargetRepository,
 			Package:    relation.TargetCrate.Name,
 			Symbol:     relation.TargetQualifiedName,
@@ -262,7 +263,7 @@ func composedRustTargets(analysis rustloader.Analysis) map[string]composedTarget
 			continue
 		}
 		key := facts.PackageKey(facts.LanguageRust, dependency.TargetRepository, dependency.TargetCrate.Name)
-		targets[key] = composedTarget{Repository: dependency.TargetRepository, Package: dependency.TargetCrate.Name}
+		targets[key] = factcache.ComposedTarget{Repository: dependency.TargetRepository, Package: dependency.TargetCrate.Name}
 	}
 	return targets
 }

@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 )
 
 // cacheEntriesKept is how many entries of one unit the cache keeps.
@@ -75,7 +77,7 @@ func (cache *factCache) retain(keep, perUnit int, admitted map[string]struct{}) 
 			continue
 		}
 		path := filepath.Join(cache.directory, item.Name())
-		identity, ok := readEntryUnit(path)
+		identity, ok := factcache.ReadUnit(path)
 		if !ok {
 			continue
 		}
