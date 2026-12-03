@@ -55,7 +55,7 @@ func dartPart(t *testing.T, options FullOptions) string {
 	if err != nil {
 		t.Fatalf("observeAnalyzer() error = %v", err)
 	}
-	return parts[analyzerfingerprint.PartDart]
+	return parts[analyzerPartDart]
 }
 
 func TestDartAnalyzerFingerprintFollowsTheSDKBehindTheCommand(t *testing.T) {
@@ -91,7 +91,7 @@ func TestDartAnalyzerFingerprintFollowsThePATH(t *testing.T) {
 	baseline, baselineParts := observedParts(t, options)
 	t.Setenv("PATH", second)
 	moved, movedParts := observedParts(t, options)
-	if got := analyzerfingerprint.Changed(baselineParts, movedParts); !slices.Equal(got, []string{analyzerfingerprint.PartDart}) || baseline == moved {
+	if got := analyzerfingerprint.Changed(baselineParts, movedParts); !slices.Equal(got, []string{analyzerPartDart}) || baseline == moved {
 		t.Fatalf("another SDK moved the parts %q, want only the Dart one", got)
 	}
 }

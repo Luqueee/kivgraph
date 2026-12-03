@@ -2,6 +2,8 @@ package indexer
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,6 +14,27 @@ import (
 	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/workspace"
 )
+
+func TestBuilderKeepsWholeAndRevisitedPartBytes(t *testing.T) {
+	builder := newAnalyzerBuilder()
+	builder.part("go")
+	builder.printf("first=%s\x00", "one")
+	builder.part("rust")
+	builder.printf("second=%d\x00", 2)
+	builder.part("go")
+	builder.printf("third=%t\x00", true)
+
+	whole := sha256.Sum256([]byte("first=one\x00second=2\x00third=true\x00"))
+	goPart := sha256.Sum256([]byte("first=one\x00third=true\x00"))
+	rustPart := sha256.Sum256([]byte("second=2\x00"))
+	if got, want := builder.fingerprint(), fmt.Sprintf("%x", whole); got != want {
+		t.Fatalf("fingerprint = %q, want %q", got, want)
+	}
+	want := map[string]string{"go": fmt.Sprintf("%x", goPart)[:16], "rust": fmt.Sprintf("%x", rustPart)[:16]}
+	if got := builder.summary(); !maps.Equal(got, want) {
+		t.Fatalf("parts = %v, want %v", got, want)
+	}
+}
 
 // A refused entry has to say where the analyzer moved, or "the analyzer changed"
 // is all anybody learns from a cold pass. The parts are a diagnosis: the value is

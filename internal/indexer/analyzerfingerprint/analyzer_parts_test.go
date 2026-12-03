@@ -1,33 +1,11 @@
 package analyzerfingerprint
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"maps"
 	"slices"
 	"testing"
 )
-
-func TestBuilderKeepsWholeAndRevisitedPartBytes(t *testing.T) {
-	builder := NewBuilder()
-	builder.Part("go")
-	builder.Printf("first=%s\x00", "one")
-	builder.Part("rust")
-	builder.Printf("second=%d\x00", 2)
-	builder.Part("go")
-	builder.Printf("third=%t\x00", true)
-
-	whole := sha256.Sum256([]byte("first=one\x00second=2\x00third=true\x00"))
-	goPart := sha256.Sum256([]byte("first=one\x00third=true\x00"))
-	rustPart := sha256.Sum256([]byte("second=2\x00"))
-	if got, want := builder.Fingerprint(), fmt.Sprintf("%x", whole); got != want {
-		t.Fatalf("fingerprint = %q, want %q", got, want)
-	}
-	want := map[string]string{"go": fmt.Sprintf("%x", goPart)[:16], "rust": fmt.Sprintf("%x", rustPart)[:16]}
-	if got := builder.Summary(); !maps.Equal(got, want) {
-		t.Fatalf("parts = %v, want %v", got, want)
-	}
-}
 
 func TestChangedAnalyzerPartsSaysNothingItCannotKnow(t *testing.T) {
 	parts := map[string]string{"go": "a", "rust": "b"}
