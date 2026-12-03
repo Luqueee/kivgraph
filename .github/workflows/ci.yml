@@ -812,7 +812,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           if [ "${1:-}" = index ]; then
-            exec sudo systemd-run --scope --quiet --unit="kivgraph-corpus-$$-$RANDOM" --uid="$(id -u)" -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill env "PATH=$PATH" "HOME=$HOME" "GOMODCACHE=$GOMODCACHE" "GOPATH=$GOPATH" "GOCACHE=$GOCACHE" "KIVGRAPH_TELEMETRY=${KIVGRAPH_TELEMETRY:-0}" "$KIVGRAPH_SMOKE_BUNDLE" "$@"
+            exec sudo systemd-run --scope --quiet --unit="kivgraph-corpus-$$-$RANDOM" --uid="$(id -u)" -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill env "PATH=$PATH" "HOME=$HOME" "GOMODCACHE=$GOMODCACHE" "GOPATH=$GOPATH" "GOCACHE=$GOCACHE" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "KIVGRAPH_TELEMETRY=${KIVGRAPH_TELEMETRY:-0}" "$KIVGRAPH_SMOKE_BUNDLE" "$@"
           fi
           exec "$KIVGRAPH_SMOKE_BUNDLE" "$@"
           EOF
