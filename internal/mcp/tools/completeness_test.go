@@ -29,6 +29,9 @@ func TestMojoDiagnosticsUncertaintyBoundsReferences(t *testing.T) {
 		t.Fatalf("unexpected normalized facts: symbols=%+v unresolved=%+v", set.Symbols, set.Unresolved)
 	}
 	symbol, missing := set.Symbols[0], set.Unresolved[0]
+	if missing.FileKey != "" {
+		t.Fatalf("diagnostic uncertainty is file-scoped: %+v", missing)
+	}
 	snapshot, err := hotsnapshot.BuildGraphSnapshot(hotsnapshot.LadybugSnapshotRows{
 		Repositories: []hotsnapshot.RepositoryRow{{Key: set.Repositories[0].Key, Name: repository.Name, Languages: "mojo"}},
 		Packages: []hotsnapshot.PackageRow{{Key: set.Packages[0].Key, RepositoryKey: set.Repositories[0].Key,
@@ -38,7 +41,7 @@ func TestMojoDiagnosticsUncertaintyBoundsReferences(t *testing.T) {
 		Symbols: []hotsnapshot.SymbolRow{{StableKey: hotsnapshot.StableKey(symbol.Key), CanonicalIdentity: symbol.CanonicalIdentity,
 			FileKey: symbol.FileKey, Language: "mojo", Name: symbol.Name, QualifiedName: symbol.QualifiedName,
 			Kind: symbol.Kind, StartLine: 1, EndLine: 1}},
-		Unresolved: []hotsnapshot.UnresolvedReferenceRow{{Key: "diagnostics", RepositoryKey: missing.RepositoryKey,
+		Unresolved: []hotsnapshot.UnresolvedReferenceRow{{Key: "diagnostics", RepositoryKey: missing.RepositoryKey, FileKey: missing.FileKey,
 			Language: string(missing.Language), RequestedPackage: missing.RequestedPackage, Reason: missing.Reason, Detail: missing.Detail}},
 	}, 1, time.Unix(1_700_000_000, 0).UTC(), 1)
 	if err != nil {
