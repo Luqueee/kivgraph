@@ -805,6 +805,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export KIVGRAPH_SMOKE_BUNDLE="$PWD/dist/kivgraph-linux-amd64/bin/kivgraph"
+          # The index needs its own OOM group; the preparer must not share it.
+          wrapper="$RUNNER_TEMP/corpus-kivgraph"
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'set -euo pipefail' \
+            'if [ "${1:-}" = index ]; then' \
+            '  exec sudo systemd-run --scope --quiet --unit="kivgraph-corpus-$$-$RANDOM" --uid="$(id -u)" -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill env "PATH=$PATH" "HOME=$HOME" "GOMODCACHE=$GOMODCACHE" "GOPATH=$GOPATH" "GOCACHE=$GOCACHE" "KIVGRAPH_TELEMETRY=${KIVGRAPH_TELEMETRY:-0}" "$KIVGRAPH_SMOKE_BUNDLE" "$@"' \
+            'fi' \
+            'exec "$KIVGRAPH_SMOKE_BUNDLE" "$@"' > "$wrapper"
+          chmod +x "$wrapper"
           measured=0
           for corpus in benchmarks/mcp-token-cost/corpora/*/; do
             corpus="${corpus%/}"
@@ -812,12 +823,12 @@ jobs:
               echo "::notice::$corpus has no baseline yet; record one with the recapture procedure"
               continue
             fi
-            sudo -E systemd-run --scope --quiet --uid="$(id -u)" \
-              -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill \
-              env "PATH=$PATH" "HOME=$HOME" \
+            sudo systemd-run --scope --quiet --uid="$(id -u)" \
+              -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=continue \
+              env "PATH=$PATH" "HOME=$HOME" "KIVGRAPH_SMOKE_BUNDLE=$KIVGRAPH_SMOKE_BUNDLE" \
               go run ./benchmarks/mcp-token-cost/prepare \
               --corpus "$corpus" \
-              --server "$PWD/dist/kivgraph-linux-amd64/bin/kivgraph" \
+              --server "$wrapper" \
               --state "$RUNNER_TEMP/corpora" \
               --then check
             measured=$((measured + 1))
