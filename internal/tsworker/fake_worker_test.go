@@ -5,7 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 	"testing"
@@ -18,6 +21,8 @@ import (
 // binary keeps them hermetic: no Node.js, no build step, and the fake speaks
 // the same codec as production because it is the same package.
 const fakeWorkerEnv = "KIVGRAPH_FAKE_WORKER"
+
+const fakeDescendantAddrEnv = "KIVGRAPH_FAKE_DESCENDANT_ADDR"
 
 // Fake worker behaviours.
 const (
@@ -37,6 +42,8 @@ const (
 	fakeInvalidPayload    = "invalid-payload"
 	fakeCorruptStream     = "corrupt-stream"
 	fakeOversizedFrame    = "oversized-frame"
+	fakeWithDescendant    = "with-descendant"
+	fakeDescendant        = "descendant"
 )
 
 func TestMain(m *testing.M) {
@@ -97,6 +104,16 @@ func runFakeWorker(behaviour string) int {
 	if behaviour == fakeExitBeforeHello {
 		return 3
 	}
+	if behaviour == fakeDescendant {
+		conn, err := net.Dial("tcp", os.Getenv(fakeDescendantAddrEnv))
+		if err != nil {
+			return 12
+		}
+		defer conn.Close()
+		// The test closes its side on failure so a regression cannot leak this helper.
+		_, _ = io.Copy(io.Discard, conn)
+		return 0
+	}
 	if behaviour == fakeIgnoreSignals || behaviour == fakeIgnoreShutdown {
 		ignored := make(chan os.Signal, 4)
 		signal.Notify(ignored, syscall.SIGTERM, syscall.SIGINT)
@@ -135,6 +152,15 @@ func runFakeWorker(behaviour string) int {
 		capabilities.MaxConcurrent = 0
 		writeFake(writer, hello.ID, MessageHello, capabilities)
 		blockForever()
+	case fakeWithDescendant:
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), fakeWorkerEnv+"="+fakeDescendant)
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 13
+		}
+		_ = child.Process.Release()
 	}
 
 	writeFake(writer, hello.ID, MessageHello, fakeCapabilities())
@@ -156,19 +182,6 @@ func runFakeWorker(behaviour string) int {
 		// different, fatal case: VERSION_MISMATCH.
 		writeRawFrame(os.Stdout, []byte("this is not json"))
 		writeFake(writer, 0, "PROJECT_INDEXED", map[string]any{"project_id": "repo-a"})
-	case fakeCorruptStream:
-		// A length prefix promising more bytes than follow, then death: the
-		// reader hits end of input mid-frame, which is FRAME_TRUNCATED. The
-		// exit is part of the scenario, since a stalled writer would simply
-		// leave the reader blocked rather than corrupt anything.
-		_, _ = os.Stdout.Write([]byte{0x00, 0x00, 0x10, 0x00})
-		_, _ = os.Stdout.Write([]byte("truncated"))
-		return 11
-	case fakeOversizedFrame:
-		header := make([]byte, frameHeaderBytes)
-		binary.BigEndian.PutUint32(header, uint32(MaxFrameBytes)+1)
-		_, _ = os.Stdout.Write(header)
-		blockForever()
 	}
 
 	for {
@@ -188,6 +201,18 @@ func runFakeWorker(behaviour string) int {
 			writeFake(writer, frame.ID, MessageShutdown, map[string]any{"ok": true})
 			return 0
 		case MessageCancel:
+			switch behaviour {
+			case fakeCorruptStream:
+				// End the stream before the claimed body length is met.
+				_, _ = os.Stdout.Write([]byte{0x00, 0x00, 0x10, 0x00})
+				_, _ = os.Stdout.Write([]byte("truncated"))
+				return 11
+			case fakeOversizedFrame:
+				header := make([]byte, frameHeaderBytes)
+				binary.BigEndian.PutUint32(header, uint32(MaxFrameBytes)+1)
+				_, _ = os.Stdout.Write(header)
+				blockForever()
+			}
 			var request CancelRequest
 			_ = decodeFake(frame.Payload, &request)
 			writeFake(writer, request.TargetID, MessageError, ErrorPayload{

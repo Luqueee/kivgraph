@@ -28,10 +28,7 @@ func signalTree(cmd *exec.Cmd, signal syscall.Signal) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
 	}
-	// A group id of 0 or 1 would signal this process or init; fall back to the
-	// single child instead.
-	if pgid, err := syscall.Getpgid(cmd.Process.Pid); err == nil && pgid > 1 {
-		return syscall.Kill(-pgid, signal)
-	}
-	return cmd.Process.Signal(signal)
+	// Setpgid makes the worker PID the group's ID. The group may still
+	// exist after its leader has been reaped.
+	return syscall.Kill(-cmd.Process.Pid, signal)
 }

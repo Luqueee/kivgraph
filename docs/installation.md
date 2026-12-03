@@ -54,6 +54,16 @@ Cada bundle necesita:
 - las bibliotecas estándar del sistema. En Linux eso incluye una `glibc`
   compatible con el entorno donde se compiló el bundle.
 
+Si habilitas `rust.index_sysroot`, instala las fuentes y descarga las
+dependencias fijadas de la biblioteca antes de indexar sin red:
+
+```bash
+rustup component add rust-src
+library="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+__CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+  cargo fetch --locked --manifest-path "$library/Cargo.toml"
+```
+
 El instalador de releases requiere además Bash, `curl`, `tar` y una herramienta
 SHA-256: usa `sha256sum` si existe y `shasum -a 256` en su lugar, que es lo que
 trae macOS. Go, pnpm y un compilador C no son necesarios para instalar o

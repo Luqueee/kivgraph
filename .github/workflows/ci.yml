@@ -370,11 +370,8 @@ jobs:
         with:
           job: ${{ github.job }}
 
-      # Dart, pyright, scip-java and scip-dotnet are here for the same reason
-      # rust-analyzer is: their suites skip without them, and a skipped suite
-      # hides a whole language path from CI. They arrived with the coverage
-      # floor -- which this job now gates -- and until then the Python
-      # analyzer tests had never run in this workflow at all.
+      # Missing analyzers skip their tests, hiding entire language paths
+      # from the Go suite and its coverage floor.
       - name: Set up the semantic indexers
         uses: ./.github/actions/setup-semantic-indexers
 
@@ -398,9 +395,13 @@ jobs:
       # without a standard library while the probe the test makes afterwards
       # finds one, and `TestFullIndexesARustRepository` fails. Reproduced at
       # 7 of 8 concurrent first runs without the component and 0 of 24 with it.
+      # The synthetic provider test also loads the library as a Cargo
+      # workspace. rust-src does not ship its locked registry dependencies.
       - name: Install pinned rust-analyzer
         run: |
           rustup component add rust-analyzer rust-src
+          __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+            cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
           analyzer_dir="$(scripts/fetch-rust-analyzer.sh)"
           echo "$analyzer_dir" >> "$GITHUB_PATH"
 
@@ -624,6 +625,8 @@ jobs:
       - name: Install pinned rust-analyzer
         run: |
           rustup component add rust-analyzer rust-src
+          __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+            cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
           analyzer_dir="$(scripts/fetch-rust-analyzer.sh)"
           echo "$analyzer_dir" >> "$GITHUB_PATH"
 
@@ -740,7 +743,10 @@ jobs:
           "$bundle" init --repository kivgraph="$PWD" --languages go,typescript
           # setup-go reads ".go: " as a compiler diagnostic even without a line number.
           "$bundle" doctor | sed 's/^toolchain\.go: PASS/toolchain.go PASS/'
-          "$bundle" index --full --json | tee "$RUNNER_TEMP/index.json" | tail -1
+          sudo -E systemd-run --scope --quiet --uid="$(id -u)" \
+            -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill \
+            env "PATH=$PATH" "HOME=$HOME" "GOMODCACHE=$GOMODCACHE" "GOPATH=$GOPATH" \
+            "$bundle" index --full --json | tee "$RUNNER_TEMP/index.json" | tail -1
 
           # The graph has to be worth serving: below this the pass loaded almost
           # nothing and every query after it would answer about an empty corpus.
@@ -776,7 +782,10 @@ jobs:
           # The reason a module did not load only travels on the human
           # path -- index.go.not_read, one line per module -- so the pass
           # runs again without --json to say what it could not read.
-          "$bundle" index --full 2>&1 | grep -E 'index\.go' | head -30
+          sudo -E systemd-run --scope --quiet --uid="$(id -u)" \
+            -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill \
+            env "PATH=$PATH" "HOME=$HOME" "GOMODCACHE=$GOMODCACHE" "GOPATH=$GOPATH" \
+            "$bundle" index --full 2>&1 | grep -E 'index\.go' | head -30
 
       - name: Prove every tool answers about the graph it just built
         shell: bash
@@ -796,6 +805,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export KIVGRAPH_SMOKE_BUNDLE="$PWD/dist/kivgraph-linux-amd64/bin/kivgraph"
+          # The index needs its own OOM group; the preparer must not share it.
+          wrapper="$RUNNER_TEMP/corpus-kivgraph"
+          cat > "$wrapper" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [ "${1:-}" = index ]; then
+            exec sudo systemd-run --scope --quiet --unit="kivgraph-corpus-$$-$RANDOM" --uid="$(id -u)" -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=kill env "PATH=$PATH" "HOME=$HOME" "GOMODCACHE=$GOMODCACHE" "GOPATH=$GOPATH" "GOCACHE=$GOCACHE" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "KIVGRAPH_TELEMETRY=${KIVGRAPH_TELEMETRY:-0}" "$KIVGRAPH_SMOKE_BUNDLE" "$@"
+          fi
+          exec "$KIVGRAPH_SMOKE_BUNDLE" "$@"
+          EOF
+          chmod +x "$wrapper"
           measured=0
           for corpus in benchmarks/mcp-token-cost/corpora/*/; do
             corpus="${corpus%/}"
@@ -803,9 +824,13 @@ jobs:
               echo "::notice::$corpus has no baseline yet; record one with the recapture procedure"
               continue
             fi
-            go run ./benchmarks/mcp-token-cost/prepare \
+            sudo systemd-run --scope --quiet --uid="$(id -u)" \
+              -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=continue \
+              env "PATH=$PATH" "HOME=$HOME" "GOMODCACHE=$GOMODCACHE" "GOPATH=$GOPATH" \
+              "KIVGRAPH_SMOKE_BUNDLE=$KIVGRAPH_SMOKE_BUNDLE" \
+              go run ./benchmarks/mcp-token-cost/prepare \
               --corpus "$corpus" \
-              --server "$PWD/dist/kivgraph-linux-amd64/bin/kivgraph" \
+              --server "$wrapper" \
               --state "$RUNNER_TEMP/corpora" \
               --then check
             measured=$((measured + 1))
@@ -838,6 +863,8 @@ jobs:
       - name: Install pinned rust-analyzer
         run: |
           rustup component add rust-analyzer rust-src
+          __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+            cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
           analyzer_dir="$(scripts/fetch-rust-analyzer.sh)"
           echo "$analyzer_dir" >> "$GITHUB_PATH"
 
@@ -923,6 +950,8 @@ jobs:
       - name: Install pinned rust-analyzer
         run: |
           rustup component add rust-analyzer rust-src
+          __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+            cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
           analyzer_dir="$(scripts/fetch-rust-analyzer.sh)"
           echo "$analyzer_dir" >> "$GITHUB_PATH"
 

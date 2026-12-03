@@ -75,7 +75,8 @@ func LoadCanonical(ctx context.Context, path string, set facts.Set, options Cano
 	// one table at a time: only the rows of the table being written are alive
 	// beside the facts, where all of them used to be for the whole load.
 	stagingStart := time.Now()
-	stagingDir, err := os.MkdirTemp("", "kivgraph-ladybug-canonical-staging-*")
+	// Stage on the graph's filesystem: TMPDIR may be a RAM-backed tmpfs.
+	stagingDir, err := os.MkdirTemp(filepath.Dir(path), "kivgraph-ladybug-canonical-staging-*")
 	if err != nil {
 		return LoadReport{}, &Error{Op: "load canonical", Err: err}
 	}
@@ -315,13 +316,15 @@ func millisecondsSince(start time.Time) float64 {
 //
 // A read-only open reads the graph once and closes it, so it is given a buffer
 // pool proportional to that graph instead of the engine's default, which is a
-// share of the machine. A writable open keeps the default: a COPY of millions
-// of rows is exactly the workload that cache is for.
+// share of the machine. Writes must leave space for the facts and COPY buffers
+// within the index process tree's hard budget, independent of host RAM.
 func openCanonicalDatabase(ctx context.Context, path string, readOnly bool) (*database, error) {
 	config := DefaultConfig()
 	config.ReadOnly = readOnly
 	if readOnly {
 		config.BufferPoolSize = scanBufferPoolBytes(path)
+	} else {
+		config.BufferPoolSize = 256 << 20
 	}
 	opened, err := Open(ctx, path, config)
 	if err != nil {

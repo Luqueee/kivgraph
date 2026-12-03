@@ -93,6 +93,8 @@ const (
 	CodeCSharpScipUse
 	CodeTypeScriptImplementationDeclared
 	CodeTypeScriptImplementationStructural
+	CodeMojoLSPDefinition
+	CodeMojoLSPUse
 )
 
 var edgeKindCodes = map[EdgeKind]uint8{
@@ -159,6 +161,8 @@ var provenanceCodes = map[Provenance]uint8{
 	CSharpScipUse:                      CodeCSharpScipUse,
 	TypeScriptImplementationDeclared:   CodeTypeScriptImplementationDeclared,
 	TypeScriptImplementationStructural: CodeTypeScriptImplementationStructural,
+	MojoLSPDefinition:                  CodeMojoLSPDefinition,
+	MojoLSPUse:                         CodeMojoLSPUse,
 }
 
 // reverse builds the decoding table of a coding table. The tables are

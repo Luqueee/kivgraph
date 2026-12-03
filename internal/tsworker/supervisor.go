@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -221,12 +222,12 @@ type callResult struct {
 	err         error
 }
 
-// session owns one worker process. Exactly one goroutine reaps it, because
-// os/exec closes the pipes during Wait and a concurrent read would race.
+// session owns one worker process and its transport.
 type session struct {
 	generation uint64
 	cmd        *exec.Cmd
 	stdin      io.WriteCloser
+	stdout     io.Closer
 	reader     *Reader
 	writer     *Writer
 	info       HelloResponse
@@ -234,6 +235,7 @@ type session struct {
 
 	expectExit bool
 
+	killOnce sync.Once
 	readOnce sync.Once
 	readDone chan struct{}
 	drained  chan struct{}
@@ -241,22 +243,27 @@ type session struct {
 	waitErr  error
 }
 
-// endRead reports that nobody will read the transport again. The reaper waits
-// for this before calling Wait.
+// endRead reports that nobody will read the transport again.
 func (sess *session) endRead() {
 	sess.readOnce.Do(func() { close(sess.readDone) })
 }
 
-// reap is the single owner of cmd.Wait.
+func (sess *session) kill() {
+	sess.killOnce.Do(func() { _ = killTree(sess.cmd) })
+}
+
+// reap waits for the leader before waiting for its pipes: a descendant may
+// keep the output streams open after the leader exits.
 func (sess *session) reap() {
+	if err := sess.cmd.Wait(); err != nil {
+		sess.waitErr = newSupervisorError(CodeWorkerExited, "wait", err)
+	}
+	sess.kill()
 	<-sess.readDone
 	<-sess.drained
 	sess.reader.Close()
 	sess.writer.Close()
-	_ = sess.stdin.Close()
-	if err := sess.cmd.Wait(); err != nil {
-		sess.waitErr = newSupervisorError(CodeWorkerExited, "wait", err)
-	}
+	_ = sess.stdout.Close()
 	close(sess.exited)
 }
 
@@ -620,7 +627,14 @@ func (supervisor *Supervisor) readLoop(sess *session) error {
 // afterLoss fails every pending request of the dead session, reports the loss
 // and restarts while the budget allows it.
 func (supervisor *Supervisor) afterLoss(sess *session, cause error) (*session, bool) {
-	sess.waitExit(supervisor.options.ShutdownGrace)
+	// Losing the transport does not mean the worker exited. Close already
+	// owns escalation when a shutdown was requested.
+	supervisor.mu.Lock()
+	if !sess.expectExit {
+		sess.kill()
+	}
+	supervisor.mu.Unlock()
+	<-sess.exited
 	if cause == nil {
 		cause = sess.waitErr
 	}
@@ -706,7 +720,7 @@ func (supervisor *Supervisor) restart() (*session, bool) {
 // discard terminates a session nobody will use.
 func (supervisor *Supervisor) discard(sess *session) {
 	sess.expectExit = true
-	_ = killTree(sess.cmd)
+	sess.kill()
 	sess.endRead()
 	sess.waitExit(supervisor.options.ShutdownGrace)
 }
@@ -758,7 +772,7 @@ func (supervisor *Supervisor) invalidate(sess *session, cause error) {
 		supervisor.lastErr = cause
 	}
 	supervisor.mu.Unlock()
-	_ = killTree(sess.cmd)
+	sess.kill()
 }
 
 // Close shuts the worker down: SHUTDOWN, then the grace period, then the
@@ -830,7 +844,7 @@ func (supervisor *Supervisor) shutdownSession(ctx context.Context, sess *session
 	if sess.waitExit(grace) {
 		return newSupervisorError(CodeShutdownForced, "close", errors.New("worker ignored SHUTDOWN and was terminated"))
 	}
-	_ = killTree(sess.cmd)
+	sess.kill()
 	sess.waitExit(grace)
 	return newSupervisorError(CodeShutdownForced, "close", errors.New("worker ignored SHUTDOWN and was killed"))
 }
@@ -857,25 +871,25 @@ func (supervisor *Supervisor) startSession(ctx context.Context) (*session, error
 		return nil, newSupervisorError(CodeSpawn, "spawn", err)
 	}
 	cmd.Stdout = childStdout
-	stderr, err := cmd.StderrPipe()
+	stderr, childStderr, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
 		_ = childStdout.Close()
 		return nil, newSupervisorError(CodeSpawn, "spawn", err)
 	}
-	if err := cmd.Start(); err != nil {
+	cmd.Stderr = childStderr
+	startErr := cmd.Start()
+	// Keep only the child's copies of the output writers; the readers
+	// need EOF once the entire worker group is gone.
+	if err := errors.Join(startErr, childStdout.Close(), childStderr.Close()); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
-		_ = childStdout.Close()
-		return nil, newSupervisorError(CodeSpawn, "spawn", err)
-	}
-	// The child holds its own end now. This copy has to go, or the read end
-	// never sees EOF when the worker exits and every reader waits on a writer
-	// that is this process.
-	if err := childStdout.Close(); err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
+		_ = stderr.Close()
+		if startErr == nil {
+			_ = killTree(cmd)
+			_ = cmd.Wait()
+		}
 		return nil, newSupervisorError(CodeSpawn, "spawn", err)
 	}
 
@@ -888,6 +902,7 @@ func (supervisor *Supervisor) startSession(ctx context.Context) (*session, error
 		generation: generation,
 		cmd:        cmd,
 		stdin:      stdin,
+		stdout:     stdout,
 		reader:     NewReader(stdout),
 		writer:     NewWriter(stdin),
 		started:    time.Now(),
@@ -956,8 +971,10 @@ func (supervisor *Supervisor) handshake(ctx context.Context, sess *session) (Hel
 }
 
 // pumpStderr keeps operational logs out of the protocol stream.
-func (supervisor *Supervisor) pumpStderr(stderr io.Reader, drained chan struct{}) {
+func (supervisor *Supervisor) pumpStderr(stderr io.ReadCloser, drained chan struct{}) {
 	defer close(drained)
+	defer stderr.Close()
+
 	scanner := bufio.NewScanner(stderr)
 	scanner.Buffer(make([]byte, 0, 8192), 1<<20)
 	for scanner.Scan() {

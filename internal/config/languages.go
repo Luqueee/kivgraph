@@ -33,6 +33,7 @@ var languageExtensions = map[string][]string{
 	"java":       {".java"},
 	"csharp":     {".cs"},
 	"cs":         {".cs"},
+	"mojo":       {".mojo"},
 }
 
 // SourceExtensions is every file extension the named languages are written in,

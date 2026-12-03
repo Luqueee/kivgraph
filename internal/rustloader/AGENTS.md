@@ -223,8 +223,16 @@ installed, so verification requires having it:
 
 ```bash
 rustup component add rust-analyzer rust-src
+library="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+__CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly \
+  cargo fetch --locked --manifest-path "$library/Cargo.toml"
 go test ./internal/rustloader/... ./internal/indexer/ -run Rust
+go test ./internal/indexer/rustsysroot/
 ```
+
+The fetch prepares the Cargo cache for the synthetic provider acceptance test.
+`rust-src` ships the library sources and lockfile, not its registry crates.
+The acceptance test still indexes offline.
 
 Being on the `PATH` is not being installed: rustup leaves a proxy called
 `rust-analyzer` for every toolchain, whether or not the component exists, and

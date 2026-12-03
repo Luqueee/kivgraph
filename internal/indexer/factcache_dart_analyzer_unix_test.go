@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Luqueee/kivgraph/internal/indexer/analyzerfingerprint"
 	"github.com/Luqueee/kivgraph/internal/testsupport"
 )
 
@@ -90,7 +91,7 @@ func TestDartAnalyzerFingerprintFollowsThePATH(t *testing.T) {
 	baseline, baselineParts := observedParts(t, options)
 	t.Setenv("PATH", second)
 	moved, movedParts := observedParts(t, options)
-	if got := changedAnalyzerParts(baselineParts, movedParts); !slices.Equal(got, []string{analyzerPartDart}) || baseline == moved {
+	if got := analyzerfingerprint.Changed(baselineParts, movedParts); !slices.Equal(got, []string{analyzerPartDart}) || baseline == moved {
 		t.Fatalf("another SDK moved the parts %q, want only the Dart one", got)
 	}
 }

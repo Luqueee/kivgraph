@@ -35,10 +35,10 @@ var moduleSymbolExtensions = []string{
 	".go", ".rs", ".dart", ".py", ".java", ".cs",
 }
 
-// moduleQualifiedName names a file's module scope the way an import would:
+// ModuleQualifiedName names a file's module scope the way an import would:
 // `src/shared/retry.ts` becomes `src.shared.retry`. It is derived from the
 // repository-relative path, so it carries no machine and no absolute root.
-func moduleQualifiedName(relative string) string {
+func ModuleQualifiedName(relative string) string {
 	trimmed := path.Clean(strings.ReplaceAll(relative, "\\", "/"))
 	trimmed = strings.TrimPrefix(trimmed, "./")
 	for _, extension := range moduleSymbolExtensions {

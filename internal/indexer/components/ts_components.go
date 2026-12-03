@@ -1,4 +1,5 @@
-package indexer
+// Package components records unread TypeScript component files.
+package components
 
 import (
 	"context"
@@ -25,7 +26,7 @@ const maximumComponentFile = 1 << 20
 
 var componentIdentifier = regexp.MustCompile(`[A-Za-z_$][A-Za-z0-9_$]*`)
 
-// declareUnreadComponents records the component files of a package that write
+// DeclareUnread records the component files of a package that write
 // the name of a declaration it exports.
 //
 // An `.astro` page imports from `src/lib` like any other module, and nothing
@@ -42,7 +43,7 @@ var componentIdentifier = regexp.MustCompile(`[A-Za-z_$][A-Za-z0-9_$]*`)
 //
 // It walks and reads the package, so it stops when the pass is cancelled and
 // says so: a scan cut short declared less than there is.
-func declareUnreadComponents(ctx context.Context, set *facts.Set, repository workspace.Repository, packageRoot string) error {
+func DeclareUnread(ctx context.Context, set *facts.Set, repository workspace.Repository, packageRoot string) error {
 	if len(set.Packages) != 1 || len(set.Repositories) != 1 {
 		return nil
 	}

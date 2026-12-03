@@ -259,7 +259,7 @@ func NormalizeRust(ctx context.Context, input RustInput) (Set, RustReport, error
 			return existing, nil
 		}
 		packageKey := packageOfFile[relative]
-		qualifiedName := moduleQualifiedName(relative)
+		qualifiedName := ModuleQualifiedName(relative)
 		identity := hotsnapshot.StableKeyIdentity{
 			FormatVersion: hotsnapshot.StableKeyFormatVersion,
 			Language:      string(LanguageRust),

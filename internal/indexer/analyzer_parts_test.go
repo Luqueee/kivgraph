@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"os"
@@ -9,8 +10,31 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Luqueee/kivgraph/internal/indexer/analyzerfingerprint"
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/workspace"
 )
+
+func TestBuilderKeepsWholeAndRevisitedPartBytes(t *testing.T) {
+	builder := newAnalyzerBuilder()
+	builder.part("go")
+	builder.printf("first=%s\x00", "one")
+	builder.part("rust")
+	builder.printf("second=%d\x00", 2)
+	builder.part("go")
+	builder.printf("third=%t\x00", true)
+
+	whole := sha256.Sum256([]byte("first=one\x00second=2\x00third=true\x00"))
+	goPart := sha256.Sum256([]byte("first=one\x00third=true\x00"))
+	rustPart := sha256.Sum256([]byte("second=2\x00"))
+	if got, want := builder.fingerprint(), fmt.Sprintf("%x", whole); got != want {
+		t.Fatalf("fingerprint = %q, want %q", got, want)
+	}
+	want := map[string]string{"go": fmt.Sprintf("%x", goPart)[:16], "rust": fmt.Sprintf("%x", rustPart)[:16]}
+	if got := builder.summary(); !maps.Equal(got, want) {
+		t.Fatalf("parts = %v, want %v", got, want)
+	}
+}
 
 // A refused entry has to say where the analyzer moved, or "the analyzer changed"
 // is all anybody learns from a cold pass. The parts are a diagnosis: the value is
@@ -46,7 +70,11 @@ func TestAnalyzerPartsNameTheOptionThatMoved(t *testing.T) {
 		"the Dart SDK":         {func(o *FullOptions) { o.DartSDKPath = "/sdk" }, []string{"dart"}},
 		"the Java build tool":  {func(o *FullOptions) { o.JavaBuildTool = "gradle" }, []string{"java"}},
 		"the C# project":       {func(o *FullOptions) { o.CSharpProject = "app.csproj" }, []string{"csharp"}},
-		"a Rust feature":       {func(o *FullOptions) { o.RustFeatures = []string{"serde"} }, []string{"rust"}},
+		"a Mojo repository": {func(o *FullOptions) {
+			o.Repositories = []workspace.Repository{{Languages: []string{"mojo"}}}
+			o.MojoAnalyzerCommand = "local-mojo-lsp-server"
+		}, []string{"mojo"}},
+		"a Rust feature": {func(o *FullOptions) { o.RustFeatures = []string{"serde"} }, []string{"rust"}},
 		"two languages at once": {func(o *FullOptions) {
 			o.RustFeatures = []string{"serde"}
 			o.GoBuildTags = []string{"integration"}
@@ -59,32 +87,8 @@ func TestAnalyzerPartsNameTheOptionThatMoved(t *testing.T) {
 			if fingerprint == baseline {
 				t.Fatalf("changing %s left the fingerprint as it was", name)
 			}
-			if got := changedAnalyzerParts(baselineParts, parts); !slices.Equal(got, test.want) {
+			if got := analyzerfingerprint.Changed(baselineParts, parts); !slices.Equal(got, test.want) {
 				t.Fatalf("changing %s moved the parts %q, want %q", name, got, test.want)
-			}
-		})
-	}
-}
-
-func TestChangedAnalyzerPartsSaysNothingItCannotKnow(t *testing.T) {
-	parts := map[string]string{"go": "a", "rust": "b"}
-	for name, test := range map[string]struct {
-		recorded, current map[string]string
-		want              []string
-	}{
-		"an entry written before the parts were kept": {nil, parts, []string{"unrecorded"}},
-		"a value that was not computed here":          {parts, nil, []string{"unrecorded"}},
-		"neither side has parts":                      {nil, nil, []string{"unrecorded"}},
-		// The values differed or the cache would not be here, so two equal parts
-		// are a gap in the record and not a reason to say nothing.
-		"equal parts under different values": {parts, maps.Clone(parts), []string{"unrecorded"}},
-		"a part the entry never had":         {map[string]string{"go": "a"}, parts, []string{"rust"}},
-		"a part the pass no longer has":      {parts, map[string]string{"go": "a"}, []string{"rust"}},
-		"a part with another value":          {parts, map[string]string{"go": "a", "rust": "c"}, []string{"rust"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := changedAnalyzerParts(test.recorded, test.current); !slices.Equal(got, test.want) {
-				t.Fatalf("changedAnalyzerParts() = %q, want %q", got, test.want)
 			}
 		})
 	}
@@ -104,25 +108,6 @@ func TestAnalyzerChangedNoteIsEmptyUnlessAnEntryWasRefusedForIt(t *testing.T) {
 		if got := (CacheReport{AnalyzerChanged: test.changed}).AnalyzerChangedNote(); got != test.want {
 			t.Errorf("%s: AnalyzerChangedNote() = %q, want %q", name, got, test.want)
 		}
-	}
-}
-
-// The memory of parts is by value and bounded: a process that computes the
-// fingerprint again and again, a watcher, does not collect them.
-func TestRememberedAnalyzerPartsAreBounded(t *testing.T) {
-	first := "bounded-fingerprint-0"
-	for index := range recentAnalyzerPartsKept + 1 {
-		rememberAnalyzerParts(fmt.Sprintf("bounded-fingerprint-%d", index), map[string]string{"go": fmt.Sprint(index)})
-	}
-	if analyzerPartsOf(first) != nil {
-		t.Fatal("the oldest fingerprint is still remembered past the bound")
-	}
-	last := fmt.Sprintf("bounded-fingerprint-%d", recentAnalyzerPartsKept)
-	if got := analyzerPartsOf(last); got["go"] != fmt.Sprint(recentAnalyzerPartsKept) {
-		t.Fatalf("the newest fingerprint is not remembered: %v", got)
-	}
-	if analyzerPartsOf("never computed here") != nil {
-		t.Fatal("parts were invented for a fingerprint nobody computed")
 	}
 }
 
@@ -169,7 +154,7 @@ func TestCacheReportNamesThePartsOfTheAnalyzerThatRefusedEntries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry, err := decodeCacheEntry(content)
+		entry, err := factcache.Decode(content)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,7 +162,7 @@ func TestCacheReportNamesThePartsOfTheAnalyzerThatRefusedEntries(t *testing.T) {
 			t.Fatalf("%s kept no parts, so there is nothing to strip", filepath.Base(path))
 		}
 		entry.AnalyzerParts = nil
-		if err := os.WriteFile(path, encodeCacheEntry(entry), 0o600); err != nil {
+		if err := os.WriteFile(path, factcache.Encode(entry), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

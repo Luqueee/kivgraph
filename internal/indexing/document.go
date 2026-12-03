@@ -109,10 +109,15 @@ func SummaryFromReport(report indexer.FullReport) IndexSummary {
 		CSharpSymbols:               report.CSharpSymbols,
 		CSharpReferences:            report.CSharpReferences,
 		CSharpUnresolved:            report.CSharpUnresolved,
+		MojoRepositories:            report.MojoRepositories,
+		MojoSymbols:                 report.MojoSymbols,
+		MojoReferences:              report.MojoReferences,
+		MojoUnresolved:              report.MojoUnresolved,
 		PythonRepositoriesNotLoaded: report.PythonRepositoriesNotLoaded,
 		DartRepositoriesNotLoaded:   report.DartRepositoriesNotLoaded,
 		JavaRepositoriesNotLoaded:   report.JavaRepositoriesNotLoaded,
 		CSharpRepositoriesNotLoaded: report.CSharpRepositoriesNotLoaded,
+		MojoRepositoriesNotLoaded:   report.MojoRepositoriesNotLoaded,
 	}
 }
 

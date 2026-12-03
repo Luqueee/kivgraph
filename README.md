@@ -97,12 +97,16 @@ harness measured `1.76x` and `1.24x` at `0.8.0`; ADR 0156 says what moved.
 Released and in use. `kivgraph version` reports the published release; the
 backlog and the acceptance gate of every phase are in [`TASKS.md`](TASKS.md).
 
-- **Languages:** Go, TypeScript, Rust, Python, Dart, Java and C#. Python uses
+- **Languages:** Go, TypeScript, Rust, Python, Dart, Java, C# and Mojo. Python uses
   the bundled AST worker in fallback mode; those inferred references are
   `CANDIDATE`, never `EXACT`. Exact Python mode uses the bundled Pyright LSP
   adapter with an installed Pyright/BasedPyright server. Dart uses the Dart
   Analysis Server supplied by the Dart or Flutter SDK. Java is indexed through
   `scip-java` and C# through `scip-dotnet`, the compilers' own indexers.
+  Mojo indexes `.mojo` sources using the SDK's `mojo-lsp-server`. Put it on
+  `PATH` or set `mojo.analyzer_command` to its executable, then run `kivgraph index`.
+  Mojo relations are `CANDIDATE` and coverage is a lower bound: the server
+  does not signal when diagnostics are complete.
 - **Semantic dependencies:** Python and Dart imports can publish a package
   dependency when exactly one registered provider owns the requested package;
   symbol-level cross-repository edges require an explicit provider identity.
@@ -113,6 +117,11 @@ backlog and the acceptance gate of every phase are in [`TASKS.md`](TASKS.md).
 - **Storage:** LadybugDB is canonical; queries are served from an immutable
   HotSnapshot published atomically, never from the database.
 - **Platforms:** `linux/amd64`, `darwin/arm64` and `windows/amd64`.
+  Indexing requires an OS-enforced memory budget for the pass and its
+  analyzers together (at most 2 GiB per pass). Linux uses cgroup v2 with
+  swap disabled; Windows uses a Job Object. If the limit cannot be enforced,
+  Kivgraph refuses to index. On macOS, serving an existing graph still works,
+  but building a new one is not supported under this policy.
 - **Viewer:** `kivgraph ui` serves a read-only 3D view of the published graph.
 
 ## Installation

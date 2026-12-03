@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +30,10 @@ func externalStorageLocks(path string) ([]int, bool, error) {
 		return nil, true, err
 	}
 	identity := linuxLockIdentity(uint64(stat.Dev), stat.Ino)
-	return parseExternalLockPIDs(string(data), identity, os.Getpid()), true, nil
+	pids := parseExternalLockPIDs(string(data), identity, os.Getpid(), func(pid int, identity string) bool {
+		return linuxPIDHoldsLock(info, pid, identity)
+	})
+	return pids, true, nil
 }
 
 func linuxLockIdentity(device, inode uint64) string {
@@ -38,18 +42,19 @@ func linuxLockIdentity(device, inode uint64) string {
 	return fmt.Sprintf("%02x:%02x:%d", major, minor, inode)
 }
 
-func parseExternalLockPIDs(data, identity string, currentPID int) []int {
+func parseExternalLockPIDs(data, identity string, currentPID int, confirm func(int, string) bool) []int {
+	inode := identity[strings.LastIndexByte(identity, ':'):]
 	seen := make(map[int]struct{})
-	for _, line := range strings.Split(data, "\n") {
-		fields := strings.Fields(line)
-		for index, field := range fields {
-			if field != identity || index == 0 {
-				continue
-			}
-			pid, err := strconv.Atoi(fields[index-1])
-			if err == nil && pid > 0 && pid != currentPID {
-				seen[pid] = struct{}{}
-			}
+	for line := range strings.SplitSeq(data, "\n") {
+		pid, locked := linuxLockOwner(line)
+		if pid <= 0 || pid == currentPID {
+			continue
+		}
+		if _, ok := seen[pid]; ok {
+			continue
+		}
+		if locked == identity || strings.HasSuffix(locked, inode) && confirm(pid, locked) {
+			seen[pid] = struct{}{}
 		}
 	}
 	pids := make([]int, 0, len(seen))
@@ -58,4 +63,42 @@ func parseExternalLockPIDs(data, identity string, currentPID int) []int {
 	}
 	sort.Ints(pids)
 	return pids
+}
+
+func linuxLockOwner(line string) (int, string) {
+	fields := strings.Fields(line)
+	// Blocked requests have an extra "->" field and do not hold a lock.
+	if len(fields) != 8 {
+		return 0, ""
+	}
+	pid, _ := strconv.Atoi(fields[4])
+	return pid, fields[5]
+}
+
+func linuxPIDHoldsLock(info os.FileInfo, pid int, identity string) bool {
+	// Btrfs stat reports a subvolume device, but /proc/locks uses the superblock
+	// device. Confirm both the file and the lock: inodes can repeat across subvolumes.
+	proc := filepath.Join("/proc", strconv.Itoa(pid))
+	entries, err := os.ReadDir(filepath.Join(proc, "fd"))
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		fd, err := os.Stat(filepath.Join(proc, "fd", entry.Name()))
+		if err != nil || !os.SameFile(info, fd) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(proc, "fdinfo", entry.Name()))
+		if err != nil {
+			continue
+		}
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if row, ok := strings.CutPrefix(line, "lock:"); ok {
+				if owner, locked := linuxLockOwner(row); owner == pid && locked == identity {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

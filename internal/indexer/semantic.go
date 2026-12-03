@@ -13,7 +13,9 @@ import (
 	"github.com/Luqueee/kivgraph/internal/csharploader"
 	"github.com/Luqueee/kivgraph/internal/dartloader"
 	"github.com/Luqueee/kivgraph/internal/facts"
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/javaloader"
+	"github.com/Luqueee/kivgraph/internal/mojoloader"
 	"github.com/Luqueee/kivgraph/internal/pythonloader"
 	"github.com/Luqueee/kivgraph/internal/workspace"
 )
@@ -41,6 +43,7 @@ var semanticSourceExtensions = map[facts.Language]map[string]bool{
 	facts.LanguageDart:   {".dart": true},
 	facts.LanguageJava:   {".java": true},
 	facts.LanguageCSharp: {".cs": true},
+	facts.LanguageMojo:   {".mojo": true},
 }
 
 // semanticSkippedDirectories are the analyzer and build outputs a source count
@@ -76,25 +79,14 @@ func countSemanticFiles(repository workspace.Repository, language facts.Language
 	return total
 }
 
-// analyzerNotInstalled records a repository whose analyzer this machine does
-// not have.
-//
-// It is the same judgement indexGoModule already makes about a module that
-// will not load, applied to the reason one language cannot be read at all: a
-// toolchain nobody installed is a fact about this machine, not about the code,
-// and it must not decide whether every other repository gets a graph. A Dart
-// repository registered on a laptop without Dart used to fail the entire
-// index -- five repositories, four of which had nothing to do with Dart.
-//
-// Nothing is published for it. Unlike a Go module that failed to load, there
-// is no diagnostic worth putting in the graph: the answer is "install the
-// analyzer", which belongs in the run's own output and in `doctor`, both of
-// which already say it.
+// analyzerNotInstalled records the unread repository without inventing files.
 func analyzerNotInstalled(unit analysisUnit, err error) analysisResult {
-	return analysisResult{
-		notLoaded: true,
-		detail:    fmt.Sprintf("%s analyzer not installed: %v", unit.language, err),
-	}
+	result := repositoryNotLoadedFacts(unit, err)
+	result.set.Unresolved[0].Reason = "ANALYZER_UNAVAILABLE"
+	result.detail = fmt.Sprintf("%s analyzer not installed: %v", unit.language, err)
+	result.notRead = fmt.Sprintf("%s: %s: ANALYZER_UNAVAILABLE: %s",
+		unit.language, unit.repository.Name, result.set.Unresolved[0].Detail)
+	return result
 }
 
 // UnresolvedRepositoryNotLoaded is the reason of the scope-level failure a
@@ -191,6 +183,11 @@ func indexSemantic(ctx context.Context, options FullOptions, unit analysisUnit) 
 			MaximumIndexTime: options.CSharpMaximumIndexTime,
 			SkipRestore:      options.CSharpSkipRestore,
 		})
+	case facts.LanguageMojo:
+		payload, err = mojoloader.Index(ctx, mojoloader.Options{
+			Repository: unit.repository,
+			Command:    options.MojoAnalyzerCommand,
+		})
 	case facts.LanguageDart:
 		payload, err = dartloader.RunWithOptions(ctx, dartloader.Options{
 			Command:             options.DartAnalyzer,
@@ -209,7 +206,9 @@ func indexSemantic(ctx context.Context, options FullOptions, unit analysisUnit) 
 		return analysisResult{}, fmt.Errorf("unsupported semantic language %q", unit.language)
 	}
 	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
+		var lookupError *exec.Error
+		if errors.Is(err, exec.ErrNotFound) ||
+			(unit.language == facts.LanguageMojo && errors.As(err, &lookupError) && errors.Is(err, fs.ErrNotExist)) {
 			return analyzerNotInstalled(unit, err), nil
 		}
 		// The pass itself was cancelled or ran out of time: that is not a
@@ -223,13 +222,13 @@ func indexSemantic(ctx context.Context, options FullOptions, unit analysisUnit) 
 	if err != nil {
 		return analysisResult{}, err
 	}
-	composed := make(map[string]composedTarget)
+	composed := make(map[string]factcache.ComposedTarget)
 	for _, target := range semanticExternalTargets(payload, unit.repository.Name) {
 		key, keyErr := facts.SemanticTargetKey(unit.language, target)
 		if keyErr != nil {
 			return analysisResult{}, fmt.Errorf("semantic target identity: %w", keyErr)
 		}
-		composed[key] = composedTarget{Repository: target.Repository, Package: target.Package, Symbol: target.QualifiedName}
+		composed[key] = factcache.ComposedTarget{Repository: target.Repository, Package: target.Package, Symbol: target.QualifiedName}
 	}
 	return analysisResult{set: set, symbols: len(set.Symbols), definitions: len(set.Symbols), references: countSemanticReferences(set), unresolved: len(set.Unresolved), composed: composed, detail: fmt.Sprintf("%s files=%d symbols=%d", unit.language, countSemanticFiles(unit.repository, unit.language), len(set.Symbols))}, nil
 }
@@ -324,6 +323,9 @@ func resolveSemanticPackageDependencies(set facts.Set) facts.Set {
 func semanticRequestedPackage(language facts.Language, requested string) string {
 	requested = strings.TrimSpace(requested)
 	switch language {
+	case facts.LanguageMojo:
+		// Mojo package names are repository labels, not manifest-backed identities.
+		return ""
 	case facts.LanguageDart:
 		requested = strings.TrimPrefix(requested, "package:")
 		if slash := strings.IndexByte(requested, '/'); slash >= 0 {

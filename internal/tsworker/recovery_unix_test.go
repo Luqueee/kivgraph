@@ -4,6 +4,8 @@ package tsworker
 
 import (
 	"context"
+	"io"
+	"net"
 	"syscall"
 	"testing"
 	"time"
@@ -93,20 +95,79 @@ func TestSupervisorRestartsAfterFatalFramingFailures(t *testing.T) {
 		"oversized frame": fakeOversizedFrame,
 	} {
 		t.Run(name, func(t *testing.T) {
-			supervisor := newFakeSupervisor(t, behaviour, func(options *Options) {
-				options.RestartLimit = 1
-				options.RestartBackoff = 5 * time.Millisecond
-			})
-			if err := supervisor.Start(context.Background()); err != nil {
+			supervisor := newFakeSupervisor(t, behaviour, nil)
+			if err := supervisor.Start(t.Context()); err != nil {
 				t.Fatalf("Start() error = %v", err)
 			}
 			started := supervisor.Status()
+			if !processAlive(started.PID) {
+				t.Fatalf("worker %d was not running before the malformed frame", started.PID)
+			}
+			t.Cleanup(func() {
+				if processAlive(started.PID) {
+					_ = syscall.Kill(started.PID, syscall.SIGKILL)
+				}
+			})
 
-			status := waitForState(t, supervisor, 10*time.Second, StateFailed, StateRestarting)
-			if status.Restarts == started.Restarts && status.Generation == started.Generation {
-				t.Fatalf("supervisor kept a corrupted session: %#v", status)
+			// Trigger the malformed frame without a request timeout that would
+			// kill the worker independently of the read failure.
+			if err := supervisor.Cancel(t.Context(), 1); err != nil {
+				t.Fatalf("Cancel() error = %v", err)
+			}
+			waitForNewSession(t, supervisor, 10*time.Second, started.Generation)
+			if _, err := supervisor.Call(t.Context(), MessageGetStatus, struct{}{}); err != nil {
+				t.Fatalf("Call() on the replacement worker error = %v", err)
+			}
+			if err := supervisor.Close(t.Context()); err != nil {
+				t.Fatalf("Close() error = %v", err)
+			}
+			if processAlive(started.PID) {
+				t.Fatalf("worker %d survived fatal framing and Close()", started.PID)
 			}
 		})
+	}
+}
+
+func TestSupervisorCloseKillsDescendantHoldingOutputPipes(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	supervisor := newFakeSupervisor(t, fakeWithDescendant, func(options *Options) {
+		options.Env = append(options.Env, fakeDescendantAddrEnv+"="+listener.Addr().String())
+	})
+	if err := supervisor.Start(t.Context()); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	if err := listener.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := listener.AcceptTCP()
+	if err != nil {
+		t.Fatalf("descendant did not start: %v", err)
+	}
+	defer conn.Close()
+
+	closed := make(chan error, 1)
+	go func() { closed <- supervisor.Close(t.Context()) }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Errorf("Close() error = %v, want the worker to exit cleanly", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() blocked waiting for the descendant")
+	}
+	// Only the descendant owns the other end. EOF means it died even if
+	// the system has not yet reaped its PID.
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if _, err := conn.Read(b[:]); err != io.EOF {
+		t.Fatalf("descendant survived Close(): read error = %v, want EOF", err)
 	}
 }
 

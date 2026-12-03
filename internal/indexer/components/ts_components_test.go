@@ -1,4 +1,4 @@
-package indexer
+package components
 
 import (
 	"context"
@@ -59,7 +59,7 @@ func TestDeclareUnreadComponentsNamesTheExportedNamesAFileWrites(t *testing.T) {
 	repository := workspace.Repository{Name: "site", RealPath: root, Exclusions: []string{"vendored"}}
 
 	set := newSet()
-	if err := declareUnreadComponents(context.Background(), &set, repository, root); err != nil {
+	if err := DeclareUnread(context.Background(), &set, repository, root); err != nil {
 		t.Fatal(err)
 	}
 	var rows []string
@@ -90,14 +90,14 @@ func TestDeclareUnreadComponentsNamesTheExportedNamesAFileWrites(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	partial := newSet()
-	if err := declareUnreadComponents(cancelled, &partial, repository, root); !errors.Is(err, context.Canceled) || len(partial.Unresolved) != 0 {
+	if err := DeclareUnread(cancelled, &partial, repository, root); !errors.Is(err, context.Canceled) || len(partial.Unresolved) != 0 {
 		t.Errorf("cancelled: err = %v, rows = %d, want the cancellation and no row", err, len(partial.Unresolved))
 	}
 
 	// Nothing exported: nothing to look for.
 	bare := newSet()
 	bare.Symbols = bare.Symbols[2:3]
-	if err := declareUnreadComponents(context.Background(), &bare, repository, root); err != nil {
+	if err := DeclareUnread(context.Background(), &bare, repository, root); err != nil {
 		t.Fatal(err)
 	}
 	if len(bare.Unresolved) != 0 || len(bare.Files) != 1 {
@@ -108,7 +108,7 @@ func TestDeclareUnreadComponentsNamesTheExportedNamesAFileWrites(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "src/pages/huge.astro"), []byte("loadPosts\n"+strings.Repeat("x", maximumComponentFile)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := declareUnreadComponents(context.Background(), &large, repository, root); err != nil {
+	if err := DeclareUnread(context.Background(), &large, repository, root); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range large.Files {
@@ -154,7 +154,7 @@ func TestDeclareUnreadComponentsDeclaresWhatItCouldNotRead(t *testing.T) {
 		},
 	}
 	before := len(set.Files)
-	if err := declareUnreadComponents(context.Background(), &set, workspace.Repository{Name: "site", RealPath: root}, root); err != nil {
+	if err := DeclareUnread(context.Background(), &set, workspace.Repository{Name: "site", RealPath: root}, root); err != nil {
 		t.Fatal(err)
 	}
 	var named []string

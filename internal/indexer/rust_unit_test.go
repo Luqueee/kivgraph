@@ -288,6 +288,66 @@ func TestFullResolvesARustTargetInAnotherRepository(t *testing.T) {
 	}
 }
 
+func TestRustDependencyOnAnUnloadedProviderIsUnresolved(t *testing.T) {
+	root := testsupport.TempDir(t)
+	user := workspace.Repository{Name: "user", RealPath: root}
+	provider := rustWorkspaceUnit{
+		repository: workspace.Repository{Name: "rust:1.96.1", RealPath: filepath.Join(root, "library")},
+		crates:     []workspace.CargoCrate{{Name: "core"}},
+	}
+	file := "src/lib.rs"
+	use := rustloader.CrateDependency{
+		SourceCrate:      rustloader.CrateRef{Name: "app", Version: "1.0.0"},
+		TargetCrate:      rustloader.CrateRef{Name: "core", Version: rustloader.LangCrateOrigin + "core"},
+		TargetRepository: provider.repository.Name,
+		CrossWorkspace:   true,
+		File:             file,
+		StartLine:        4,
+		StartOffset:      17,
+		EndOffset:        20,
+		Text:             "Add",
+	}
+	analysis := rustloader.Analysis{
+		Workspace:    workspace.CargoWorkspace{RootPath: root},
+		Crates:       []workspace.CargoCrate{{Name: "app", RootPath: root, ManifestPath: filepath.Join(root, "Cargo.toml")}},
+		Files:        []rustloader.IndexedFile{{Path: file, Crate: use.SourceCrate}},
+		Dependencies: []rustloader.CrateDependency{use},
+	}
+	consumer, _, err := facts.NormalizeRust(context.Background(), facts.RustInput{Repository: user, Analysis: analysis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := workspaceNotLoadedFacts(provider, &rustloader.RunError{
+		Kind: rustloader.RunErrorWorkspaceNotLoaded, Detail: "locked dependencies are unavailable offline",
+	})
+	merged := facts.MergeAll([]facts.Set{consumer, failed.set})
+	merged, dropped := closeCrossRepositoryEdges(merged, composedRustTargets(analysis))
+	if err := merged.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if dropped != 2 || len(merged.Packages) != 1 {
+		t.Fatalf("dropped %d edges, packages = %#v; want both dependencies dropped, without inventing core", dropped, merged.Packages)
+	}
+	var workspaceFailure, unresolvedDependency bool
+	for _, row := range merged.Unresolved {
+		switch row.Reason {
+		case string(rustloader.UnresolvedWorkspaceNotLoaded):
+			workspaceFailure = row.RepositoryKey == facts.RepositoryKey(provider.repository.Name) && row.FileKey == ""
+		case providerPackageNotIndexed:
+			if unresolvedDependency || row.RepositoryKey != facts.RepositoryKey(user.Name) ||
+				row.FileKey != facts.FileKey(user.Name, file) || row.Start.Line != use.StartLine ||
+				row.Start.Offset != use.StartOffset || row.RequestedPackage != "core" ||
+				row.RequestedSymbol != "" || !strings.Contains(row.Detail, provider.repository.Name) {
+				t.Fatalf("missing crate not declared once at the consumer's observation: %#v", row)
+			}
+			unresolvedDependency = true
+		}
+	}
+	if !workspaceFailure || !unresolvedDependency {
+		t.Fatalf("unresolved = %#v, want the workspace failure and the observed dependency on core", merged.Unresolved)
+	}
+}
+
 // TestFullDeclaresARustProviderNobodyRegistered is the other half: without the
 // provider in the registry the same call is a declared failure, not an edge.
 func TestFullDeclaresARustProviderNobodyRegistered(t *testing.T) {

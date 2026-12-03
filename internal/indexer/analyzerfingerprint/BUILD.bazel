@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "analyzerfingerprint",
+    srcs = ["analyzer_parts.go"],
+    importpath = "github.com/Luqueee/kivgraph/internal/indexer/analyzerfingerprint",
+    visibility = ["//:__subpackages__"],
+)
+
+go_test(
+    name = "analyzerfingerprint_test",
+    srcs = ["analyzer_parts_test.go"],
+    embed = [":analyzerfingerprint"],
+)

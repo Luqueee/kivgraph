@@ -1,5 +1,5 @@
 name: Set up the semantic indexers
-description: Install Dart, the JDK with scip-java, and the .NET SDK with scip-dotnet at pinned versions.
+description: Install the pinned Dart, Java, .NET and Mojo semantic analyzer toolchains.
 
 # The Go suites skip a language whose analyzer is missing, and the semantic
 # coverage gate exits 1 without them, so both jobs that need them install the
@@ -53,3 +53,12 @@ runs:
         set -euo pipefail
         dotnet tool install --global scip-dotnet --version 0.2.16
         echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+    - name: Install the Mojo SDK
+      shell: bash
+      run: |
+        set -euo pipefail
+        sdk="$RUNNER_TEMP/mojo-sdk"
+        python3 -m venv "$sdk"
+        "$sdk/bin/python" -m pip install 'mojo==1.2.0'
+        echo "$sdk/bin" >> "$GITHUB_PATH"

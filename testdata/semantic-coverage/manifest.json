@@ -65,6 +65,18 @@
         "mixins", "extensions", "functions", "methods", "constructors", "generics",
         "conditional-imports", "calls", "callbacks", "flutter-acceptance"
       ]
+    },
+    "mojo": {
+      "analyzer": "Mojo SDK language server",
+      "fixture": "testdata/mojo/basic",
+      "test": "internal/mojoloader/loader_test.go",
+      "capabilities": [
+        "files", "source-exclusions", "functions", "structs", "fields", "methods",
+        "nested-callables", "overload-identity", "overload-resolution",
+        "cross-file-references", "non-call-references", "imported-alias-calls",
+        "callable-ownership", "excluded-import-targets", "unicode-byte-ranges",
+        "unresolved-diagnostics", "deterministic-output", "read-only-indexing"
+      ]
     }
   }
 }

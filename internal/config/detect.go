@@ -15,7 +15,7 @@ import (
 // produces the same registry regardless of which spelling a configuration
 // accepts.
 var detectedLanguageOrder = []string{
-	"go", "typescript", "javascript", "rust", "python", "dart", "java", "csharp",
+	"go", "typescript", "javascript", "rust", "python", "dart", "java", "csharp", "mojo",
 }
 
 // detectedLanguageExtensions maps source suffixes to the canonical language
@@ -42,6 +42,7 @@ var detectedLanguageExtensions = map[string]string{
 	".dart": "dart",
 	".java": "java",
 	".cs":   "csharp",
+	".mojo": "mojo",
 }
 
 // detectedLanguageFiles maps project manifests to the language they declare.

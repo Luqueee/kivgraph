@@ -112,6 +112,7 @@ go_test(
         "//internal/metrics",
         "//internal/storage/ladybug",
         "//internal/testsupport",
+        "//internal/workspace",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
     ],
 )

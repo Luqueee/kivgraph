@@ -11,7 +11,51 @@ import (
 
 	"github.com/Luqueee/kivgraph/internal/facts"
 	"github.com/Luqueee/kivgraph/internal/hotsnapshot"
+	"github.com/Luqueee/kivgraph/internal/workspace"
 )
+
+func TestMojoDiagnosticsUncertaintyBoundsReferences(t *testing.T) {
+	repository := workspace.Repository{Name: "mojo-app", Path: "/repos/mojo-app"}
+	payload := facts.SemanticPayload{
+		Version: 1, Language: facts.LanguageMojo, Authoritative: true,
+		Files:   []facts.SemanticFile{{Path: "main.mojo"}},
+		Symbols: []facts.SemanticSymbol{{ID: "main", File: "main.mojo", Name: "main", QualifiedName: "main", Kind: "function", Signature: "def main()", StartLine: 1, EndLine: 1}},
+	}
+	set, err := facts.NormalizeSemantic(context.Background(), repository, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set.Symbols) != 1 || len(set.Unresolved) != 1 {
+		t.Fatalf("unexpected normalized facts: symbols=%+v unresolved=%+v", set.Symbols, set.Unresolved)
+	}
+	symbol, missing := set.Symbols[0], set.Unresolved[0]
+	if missing.FileKey != "" {
+		t.Fatalf("diagnostic uncertainty is file-scoped: %+v", missing)
+	}
+	snapshot, err := hotsnapshot.BuildGraphSnapshot(hotsnapshot.LadybugSnapshotRows{
+		Repositories: []hotsnapshot.RepositoryRow{{Key: set.Repositories[0].Key, Name: repository.Name, Languages: "mojo"}},
+		Packages: []hotsnapshot.PackageRow{{Key: set.Packages[0].Key, RepositoryKey: set.Repositories[0].Key,
+			Language: "mojo", Name: set.Packages[0].Name}},
+		Files: []hotsnapshot.FileRow{{Key: set.Files[0].Key, RepositoryKey: set.Repositories[0].Key,
+			PackageKey: set.Packages[0].Key, Path: "main.mojo", Language: "mojo"}},
+		Symbols: []hotsnapshot.SymbolRow{{StableKey: hotsnapshot.StableKey(symbol.Key), CanonicalIdentity: symbol.CanonicalIdentity,
+			FileKey: symbol.FileKey, Language: "mojo", Name: symbol.Name, QualifiedName: symbol.QualifiedName,
+			Kind: symbol.Kind, StartLine: 1, EndLine: 1}},
+		Unresolved: []hotsnapshot.UnresolvedReferenceRow{{Key: "diagnostics", RepositoryKey: missing.RepositoryKey, FileKey: missing.FileKey,
+			Language: string(missing.Language), RequestedPackage: missing.RequestedPackage, Reason: missing.Reason, Detail: missing.Detail}},
+	}, 1, time.Unix(1_700_000_000, 0).UTC(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, response, err := findReferences(context.Background(), nil,
+		FindReferencesInput{StableKey: symbol.Key, Direction: FindReferencesDirectionIncoming}, hotsnapshot.NewSnapshotStore(snapshot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Completeness == nil || response.Completeness.Verdict != VerdictLowerBound {
+		t.Fatalf("Mojo reference completeness = %#v, want LOWER_BOUND", response.Completeness)
+	}
+}
 
 // TestBlastRadiusVerdictTurnsOnOneRecordedFailure is the guard the whole
 // contract rests on. A verdict that never moves is decoration: the same query

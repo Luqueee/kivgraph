@@ -317,7 +317,7 @@ func NormalizeGo(ctx context.Context, input GoInput) (Set, GoReport, error) {
 		}
 		packageKey := PackageKey(LanguageGo, name, packagePath)
 		container := packages[packageKey].Container
-		qualifiedName := moduleQualifiedName(relative)
+		qualifiedName := ModuleQualifiedName(relative)
 		identity := hotsnapshot.StableKeyIdentity{
 			FormatVersion: hotsnapshot.StableKeyFormatVersion,
 			Language:      string(LanguageGo),

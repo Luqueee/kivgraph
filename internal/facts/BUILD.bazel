@@ -29,6 +29,7 @@ go_test(
         "codes_test.go",
         "facts_test.go",
         "golang_test.go",
+        "module_symbol_test.go",
         "rust_test.go",
         "semantic_test.go",
         "typescript_test.go",

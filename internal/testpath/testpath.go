@@ -21,7 +21,7 @@ func Is(filePath string) bool {
 	base := path.Base(normalized)
 	switch {
 	case strings.HasSuffix(base, "_test.go"), strings.HasSuffix(base, "_test.py"), strings.HasSuffix(base, "_test.dart"),
-		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"), base == "conftest.py",
+		strings.HasPrefix(base, "test_") && (strings.HasSuffix(base, ".py") || strings.HasSuffix(base, ".mojo")), base == "conftest.py",
 		strings.Contains(base, ".test."), strings.Contains(base, ".spec."),
 		isTestClass(path.Base(slashed)):
 		return true

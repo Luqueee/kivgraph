@@ -8,7 +8,7 @@ compatibility: Requires the Kivgraph MCP server registered as `kivgraph`.
 # Kivgraph
 
 Use the `kivgraph` MCP server when the task needs evidence from the indexed
-Go, TypeScript, Rust, Python, Dart, Java or C# repositories rather than a
+Go, TypeScript, Rust, Python, Dart, Java, C# or Mojo repositories rather than a
 text-only search.
 
 ## Visible tool use
@@ -154,7 +154,7 @@ repository/path/qualified-name triple remains portable across profiles.
    limitation, then inspect only the directly relevant files. Never present a
    graph from another checkout as evidence for the target branch.
 
-Python, Dart, Java and C# notes:
+Python, Dart, Java, C# and Mojo notes:
 
 - Python facts from the bundled AST worker are `CANDIDATE`; do not upgrade them
   to `EXACT` from a matching name. `analyzer_mode: exact` requires the
@@ -186,6 +186,11 @@ Python, Dart, Java and C# notes:
 - Indexing Java or C# **builds** the code, and the build never runs inside the
   repository: Kivgraph materialises the working tree elsewhere and removes it
   afterwards, so a pass leaves the repository exactly as it found it.
+- Mojo uses the SDK's `mojo-lsp-server`. References are resolved at each use,
+  not by asking a declaration for its incoming references: the SDK's reverse
+  lookup can miss callers in another file. Relations are `CANDIDATE` and
+  coverage is a lower bound because diagnostics may arrive after analysis.
+  External targets are not proof of an indexed provider.
 
 ## Choosing a view
 

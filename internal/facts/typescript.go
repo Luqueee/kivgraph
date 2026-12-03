@@ -560,7 +560,7 @@ func NormalizeTypeScript(
 		if _, known := files[fileKey]; !known {
 			return "", nil
 		}
-		qualifiedName := moduleQualifiedName(file)
+		qualifiedName := ModuleQualifiedName(file)
 		identity := typeScriptSymbolIdentity(name, payload.Package.Name, file,
 			qualifiedName, ModuleSymbolKind, "")
 		canonical, err := identity.Canonical()

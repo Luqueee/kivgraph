@@ -82,7 +82,12 @@ from: `IMPLEMENTS`, `EXTENDS` and `OVERRIDES`. A relationship carries no
 position, so its evidence is the declaring name's range, and a supertype
 outside the graph produces no edge at all. See ADR 0080.
 
+Mojo uses the same payload. Its SDK resolves uses from the consuming file;
+overloads are distinguished by signature within a module. Published relations
+are `CANDIDATE` and repository coverage is a lower bound because the server
+does not signal diagnostics completion. See ADR 0166.
+
 The release coverage gate is `make semantic-coverage`. Its manifest maps every
 required capability to a fixture and an executable test for Go, TypeScript,
-Python, Dart, Java and C#. Exact Python coverage requires the Pyright-compatible LSP
-server; the AST worker is intentionally a candidate-only fallback.
+Python, Dart, Java, C# and Mojo. Exact Python coverage requires the
+Pyright-compatible LSP server; the AST worker is a candidate-only fallback.

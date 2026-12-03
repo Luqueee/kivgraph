@@ -1,0 +1,19 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "factcache",
+    srcs = [
+        "entry.go",
+        "format.go",
+    ],
+    importpath = "github.com/Luqueee/kivgraph/internal/indexer/factcache",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/facts"],
+)
+
+go_test(
+    name = "factcache_test",
+    srcs = ["format_test.go"],
+    embed = [":factcache"],
+    deps = ["//internal/facts"],
+)

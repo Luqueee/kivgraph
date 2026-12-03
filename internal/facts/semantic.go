@@ -164,8 +164,14 @@ type SemanticUnresolved struct {
 // normaliser and the merge bridge so cross-repository edges cannot drift.
 func SemanticTargetKey(language Language, target SemanticTarget) (string, error) {
 	module := ""
-	if language == LanguageDart {
+	switch language {
+	case LanguageDart:
 		module = filepath.ToSlash(filepath.Clean(strings.TrimSpace(target.File)))
+	case LanguageMojo:
+		module = filepath.ToSlash(filepath.Clean(target.File))
+		if !filepath.IsLocal(target.File) || module == "." {
+			return "", fmt.Errorf("%w: Mojo semantic target requires a repository-relative file, got %q", ErrInvalidFacts, target.File)
+		}
 	}
 	identity := hotsnapshot.StableKeyIdentity{
 		FormatVersion: hotsnapshot.StableKeyFormatVersion,
@@ -222,6 +228,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		packageRoot = root
 	}
 	packageKey := PackageKey(payload.Language, name, packageName)
+	authoritative := payload.Authoritative && payload.Language != LanguageMojo
 	set := Set{Repositories: []Repository{{Key: repositoryKey, Name: name, RootPath: root, Languages: []Language{payload.Language}}}}
 	set.Packages = append(set.Packages, Package{Key: packageKey, RepositoryKey: repositoryKey, Language: payload.Language, Name: packageName, RootPath: filepath.Clean(packageRoot), ManifestPath: payload.Package.ManifestPath})
 	set.Edges = append(set.Edges, Edge{Kind: ContainsPackage, SourceKey: repositoryKey, TargetKey: packageKey, Confidence: StructuralCertain, Provenance: PackageManifest})
@@ -244,6 +251,9 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		if path == "." || path == "" {
 			return Set{}, fmt.Errorf("%w: semantic file has empty path", ErrInvalidFacts)
 		}
+		if payload.Language == LanguageMojo && !filepath.IsLocal(file.Path) {
+			return Set{}, fmt.Errorf("%w: Mojo semantic file must be repository-relative, got %q", ErrInvalidFacts, file.Path)
+		}
 		key := FileKey(name, path)
 		fileKeys[path] = key
 		set.Files = append(set.Files, File{Key: key, RepositoryKey: repositoryKey, PackageKey: packageKey, Path: path, Language: payload.Language, Generated: file.Generated})
@@ -259,18 +269,21 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		}
 	}
 	for _, symbol := range payload.Symbols {
-		fileKey, ok := fileKeys[filepath.ToSlash(filepath.Clean(symbol.File))]
+		path := filepath.ToSlash(filepath.Clean(symbol.File))
+		fileKey, ok := fileKeys[path]
 		if !ok {
 			return Set{}, fmt.Errorf("%w: symbol %q references unreported file %q", ErrInvalidFacts, symbol.Name, symbol.File)
 		}
 		identity := hotsnapshot.StableKeyIdentity{FormatVersion: hotsnapshot.StableKeyFormatVersion, Language: string(payload.Language), Repository: name, Package: packageName, QualifiedName: symbol.QualifiedName, Kind: symbol.Kind, Discriminator: symbol.Signature}
-		if payload.Language == LanguageDart {
-			module := filepath.ToSlash(filepath.Clean(symbol.File))
-			collision := strings.Join([]string{symbol.QualifiedName, symbol.Kind, symbol.Signature, module}, "\x00")
+		switch payload.Language {
+		case LanguageDart:
+			identity.Module = path
+			collision := strings.Join([]string{symbol.QualifiedName, symbol.Kind, symbol.Signature, path}, "\x00")
 			if dartIdentityCounts[collision] > 1 {
-				module += "#" + strconv.Itoa(symbol.Start)
+				identity.Module += "#" + strconv.Itoa(symbol.Start)
 			}
-			identity.Module = module
+		case LanguageMojo:
+			identity.Module = path
 		}
 		canonical, err := identity.Canonical()
 		if err != nil {
@@ -286,11 +299,15 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 			lookup = symbol.File + "\x00" + symbol.QualifiedName
 		}
 		symbolKeys[lookup] = keyString
-		if symbol.Kind == "module" {
-			moduleKeys[filepath.ToSlash(filepath.Clean(symbol.File))] = keyString
+		if symbol.Kind == ModuleSymbolKind {
+			moduleKeys[path] = keyString
 		}
 		set.Symbols = append(set.Symbols, Symbol{Key: keyString, CanonicalIdentity: canonical, RepositoryKey: repositoryKey, PackageKey: packageKey, FileKey: fileKey, Language: payload.Language, Name: symbol.Name, QualifiedName: symbol.QualifiedName, Kind: symbol.Kind, Exported: symbol.Exported, Signature: symbol.Signature, Start: Position{Line: symbol.StartLine, Column: symbol.StartColumn, Offset: symbol.Start}, End: Position{Line: symbol.EndLine, Column: symbol.EndColumn, Offset: symbol.End}})
-		set.Edges = append(set.Edges, Edge{Kind: Defines, SourceKey: fileKey, TargetKey: keyString, Confidence: StructuralCertain, Provenance: definitionProvenance(payload.Language)})
+		provenance := definitionProvenance(payload.Language)
+		if payload.Language == LanguageMojo && symbol.Kind == ModuleSymbolKind {
+			provenance = PackageManifest
+		}
+		set.Edges = append(set.Edges, Edge{Kind: Defines, SourceKey: fileKey, TargetKey: keyString, Confidence: StructuralCertain, Provenance: provenance})
 	}
 	// One relation, one edge, and its evidence at the edge's source. Dart
 	// declares a part from both of its ends, so the same relation arrives
@@ -344,7 +361,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		sourceKey := symbolKeys[reference.SourceID]
 		targetKey := symbolKeys[reference.TargetID]
 		confidence := Candidate
-		if payload.Authoritative {
+		if authoritative {
 			confidence = ExactTypechecked
 		}
 		if targetKey == "" && reference.Target != nil {
@@ -355,7 +372,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 			}
 			if reference.Target.Repository != name {
 				hasExternalTarget = true
-				if reference.Target.Source == "PROVIDER_SOURCE" {
+				if payload.Language != LanguageMojo && reference.Target.Source == "PROVIDER_SOURCE" {
 					confidence = ExactPackageMapped
 				}
 			}
@@ -386,7 +403,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		}
 		targetKey := symbolKeys[importFact.TargetID]
 		confidence := Candidate
-		if payload.Authoritative {
+		if authoritative {
 			confidence = ExactTypechecked
 		}
 		if targetKey == "" && importFact.Target != nil {
@@ -397,7 +414,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 			}
 			if importFact.Target.Repository != name {
 				hasExternalTarget = true
-				if importFact.Target.Source == "PROVIDER_SOURCE" {
+				if payload.Language != LanguageMojo && importFact.Target.Source == "PROVIDER_SOURCE" {
 					confidence = ExactPackageMapped
 				}
 			}
@@ -432,6 +449,13 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 			return Set{}, fmt.Errorf("%w: unresolved reference reports unreported file %q", ErrInvalidFacts, unresolved.File)
 		}
 		set.Unresolved = append(set.Unresolved, UnresolvedReference{RepositoryKey: repositoryKey, FileKey: fileKey, Language: payload.Language, SourceSymbolKey: symbolKeys[unresolved.SourceID], RequestedPackage: firstNonEmptySemantic(unresolved.RequestedPackage, packageName), RequestedSymbol: unresolved.RequestedSymbol, Reason: unresolved.Reason, Detail: unresolved.Detail, Start: Position{Line: unresolved.StartLine, Column: unresolved.StartColumn, Offset: unresolved.Start}})
+	}
+	if payload.Language == LanguageMojo && len(payload.Files) != 0 {
+		set.Unresolved = append(set.Unresolved, UnresolvedReference{
+			RepositoryKey: repositoryKey, Language: LanguageMojo, RequestedPackage: packageName,
+			Reason: "DIAGNOSTICS_COMPLETENESS_UNKNOWN",
+			Detail: "the Mojo language server does not signal when diagnostics are complete",
+		})
 	}
 	set.Sort()
 	if err := set.Validate(); err != nil && !hasExternalTarget {
@@ -490,6 +514,8 @@ func definitionProvenance(language Language) Provenance {
 		return JavaScipDefinition
 	case LanguageCSharp:
 		return CSharpScipDefinition
+	case LanguageMojo:
+		return MojoLSPDefinition
 	default:
 		return ""
 	}
@@ -505,6 +531,8 @@ func useProvenance(language Language, kind any) Provenance {
 		return JavaScipUse
 	case LanguageCSharp:
 		return CSharpScipUse
+	case LanguageMojo:
+		return MojoLSPUse
 	default:
 		return ""
 	}

@@ -139,6 +139,9 @@ type RunOptions struct {
 	IncludeTests bool
 	AllowNetwork bool
 	Sysroot      string
+	// SysrootWorkspace treats the toolchain's own library as the project,
+	// rather than loading it as a dependency of the project.
+	SysrootWorkspace bool
 	// Threads bounds the analyzer's own cache priming. Zero lets it decide.
 	Threads int
 }
@@ -331,6 +334,11 @@ type analyzerToggle struct {
 
 func writeAnalyzerConfig(path string, options RunOptions) error {
 	environment := map[string]string{"CARGO_TARGET_DIR": options.TargetDirectory}
+	if options.SysrootWorkspace {
+		// rust-analyzer uses this override for dependency sysroots, but not
+		// for the main workspace. The shipped library uses nightly Cargo features.
+		environment["__CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS"] = "nightly"
+	}
 	arguments := []string{"--locked"}
 	if !options.AllowNetwork {
 		environment["CARGO_NET_OFFLINE"] = "true"

@@ -1,0 +1,32 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "memory",
+    srcs = [
+        "index_memory_linux.go",
+        "index_memory_other.go",
+        "index_memory_windows.go",
+        "memory.go",
+    ],
+    importpath = "github.com/Luqueee/kivgraph/cmd/kivgraph/memory",
+    visibility = ["//cmd/kivgraph:__pkg__"],
+    deps = select({
+        "@rules_go//go/platform:linux": ["@org_golang_x_sys//unix"],
+        "@rules_go//go/platform:windows": ["@org_golang_x_sys//windows"],
+        "//conditions:default": [],
+    }),
+)
+
+go_test(
+    name = "memory_test",
+    srcs = [
+        "index_memory_linux_test.go",
+        "index_memory_other_test.go",
+        "index_memory_windows_test.go",
+    ],
+    embed = [":memory"],
+    deps = select({
+        "@rules_go//go/platform:windows": ["@org_golang_x_sys//windows"],
+        "//conditions:default": [],
+    }),
+)

@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "contenthash",
+    srcs = ["content_hash.go"],
+    importpath = "github.com/Luqueee/kivgraph/internal/indexer/contenthash",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/facts"],
+)
+
+go_test(
+    name = "contenthash_test",
+    srcs = ["content_hash_test.go"],
+    embed = [":contenthash"],
+    deps = ["//internal/facts"],
+)

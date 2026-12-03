@@ -5,6 +5,7 @@ package ladybug
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -48,8 +49,8 @@ func TestSecondProcessIsRefusedWithALockedError(t *testing.T) {
 	if !errors.Is(err, ErrDatabaseLocked) {
 		t.Fatalf("Open() error = %v, want it classified as ErrDatabaseLocked", err)
 	}
-	if !strings.Contains(err.Error(), "pids") {
-		t.Fatalf("Open() error = %v, want it to name the holding pids", err)
+	if !strings.Contains(err.Error(), fmt.Sprintf("pids [%d]", holder.Process.Pid)) {
+		t.Fatalf("Open() error = %v, want holder pid %d", err, holder.Process.Pid)
 	}
 
 	// Safety: the live write path must be refused too, and must not touch the

@@ -1,4 +1,5 @@
-package indexer
+// Package contenthash records content hashes of indexed files.
+package contenthash
 
 import (
 	"context"
@@ -11,7 +12,7 @@ import (
 	"github.com/Luqueee/kivgraph/internal/facts"
 )
 
-// stampContentHashes records the digest of every indexed file that has none.
+// Stamp records the digest of every indexed file that has none.
 //
 // `get_source` serves a body from the lines the graph recorded only when the
 // file still has the digest it was analysed with (ADR 0040), and no loader
@@ -23,7 +24,7 @@ import (
 // only be reported as not fresh, never as fresh, which is the direction ADR
 // 0040 allows. A file that cannot be read gets none either. A cancelled pass
 // stops before the next read and returns the context's error.
-func stampContentHashes(ctx context.Context, set *facts.Set, started time.Time) error {
+func Stamp(ctx context.Context, set *facts.Set, started time.Time) error {
 	roots := make(map[string]string, len(set.Repositories))
 	for _, repository := range set.Repositories {
 		roots[repository.Key] = repository.RootPath

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Luqueee/kivgraph/internal/facts"
 	"github.com/Luqueee/kivgraph/internal/goworkspace"
+	"github.com/Luqueee/kivgraph/internal/indexer/factcache"
 	"github.com/Luqueee/kivgraph/internal/testsupport"
 	"github.com/Luqueee/kivgraph/internal/workspace"
 )
@@ -34,7 +35,7 @@ func newRetainedDirectory(t *testing.T) *retainedDirectory {
 func (d *retainedDirectory) write(unit string, ago time.Duration) string {
 	d.t.Helper()
 	d.count++
-	body := encodeCacheEntry(cacheEntry{Version: cacheEntryVersion, Unit: unit, Analyzer: "analyzer", LocalAddress: fmt.Sprint(d.count)})
+	body := factcache.Encode(factcache.Entry{Version: cacheEntryVersion, Unit: unit, Analyzer: "analyzer", LocalAddress: fmt.Sprint(d.count)})
 	// The facts follow the header and are what makes an entry large.
 	body = append(body, []byte(strings.Repeat(" ", 20000))...)
 	name := fmt.Sprintf("%064x%s", d.count, cacheEntrySuffix)
@@ -118,7 +119,7 @@ func TestRetainDoesNotTouchWhatItCannotAttribute(t *testing.T) {
 	}
 	// The header of an entry that names no unit: the magic, the structure and a
 	// unit of no byte.
-	emptyUnit := cacheEntryMagic + string(entryFingerprint[:]) + "\x00"
+	emptyUnit := string(factcache.Encode(factcache.Entry{})[:21])
 	other := map[string]string{
 		"notes.txt":   "mine",
 		"report.json": `{"unit":"typescript\u0000one"}`,
@@ -159,7 +160,7 @@ func TestRetainDoesNotTouchWhatItCannotAttribute(t *testing.T) {
 // length must not make retention allocate what the file does not hold.
 func TestRetainDoesNotCountAnEntryWhoseUnitIsBeyondWhatAHeaderMayClaim(t *testing.T) {
 	d := newRetainedDirectory(t)
-	long := "typescript\x00" + strings.Repeat("p", cacheMaximumUnitBytes)
+	long := "typescript\x00" + strings.Repeat("p", 1<<20)
 	var paths []string
 	for range 5 {
 		paths = append(paths, d.write(long, time.Hour))

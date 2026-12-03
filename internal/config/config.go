@@ -83,6 +83,7 @@ type Config struct {
 	Dart       DartConfig       `yaml:"dart"`
 	Java       JavaConfig       `yaml:"java"`
 	CSharp     CSharpConfig     `yaml:"csharp"`
+	Mojo       MojoConfig       `yaml:"mojo"`
 	Telemetry  TelemetryConfig  `yaml:"telemetry"`
 	Logging    LoggingConfig    `yaml:"logging"`
 }
@@ -492,6 +493,11 @@ type CSharpConfig struct {
 	MaximumIndexTime Duration `yaml:"maximum_index_time"`
 }
 
+// MojoConfig controls the Mojo SDK language server.
+type MojoConfig struct {
+	AnalyzerCommand string `yaml:"analyzer_command"`
+}
+
 // TelemetryConfig controls metrics and tracing.
 type TelemetryConfig struct {
 	Metrics bool `yaml:"metrics"`
@@ -657,6 +663,7 @@ func DefaultConfig() Config {
 			TargetDirectory:  defaultCSharpTargetDir,
 			MaximumIndexTime: Duration(20 * time.Minute),
 		},
+		Mojo: MojoConfig{AnalyzerCommand: "mojo-lsp-server"},
 		Telemetry: TelemetryConfig{
 			Metrics: true,
 			Traces:  false,
@@ -1491,6 +1498,9 @@ func validateConfig(configuration Config) error {
 	if configuration.CSharp.MaximumIndexTime <= 0 {
 		return errors.New("config.csharp.maximum_index_time: must be positive")
 	}
+	if strings.TrimSpace(configuration.Mojo.AnalyzerCommand) == "" {
+		return errors.New("config.mojo.analyzer_command: must not be empty")
+	}
 	if configuration.Logging.Format != "json" && configuration.Logging.Format != "text" {
 		return fmt.Errorf("config.logging.format: unsupported format %q, want json or text", configuration.Logging.Format)
 	}
@@ -1556,7 +1566,7 @@ func validateRepositories(repositories RepositoriesFile) error {
 // used to be accepted by `init` and only rejected by the rebuild, hours later
 // and in another process.
 func SupportedLanguages() []string {
-	return []string{"go", "typescript", "javascript", "ts", "js", "rust", "rs", "python", "py", "dart", "java", "csharp", "cs"}
+	return []string{"go", "typescript", "javascript", "ts", "js", "rust", "rs", "python", "py", "dart", "java", "csharp", "cs", "mojo"}
 }
 
 // SupportedLanguage reports whether the indexer can analyse a repository that
