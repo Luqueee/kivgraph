@@ -295,6 +295,44 @@ func TestMojoSyntheticModuleHasStructuralProvenance(t *testing.T) {
 	}
 }
 
+func TestMojoCoverageAndExternalRelationsRemainConservative(t *testing.T) {
+	repository := workspace.Repository{Name: "app", Path: "/repos/app"}
+	empty, err := NormalizeSemantic(context.Background(), repository, SemanticPayload{
+		Version: 1, Language: LanguageMojo, Authoritative: true,
+	})
+	if err != nil || len(empty.Unresolved) != 0 {
+		t.Fatalf("empty repository: unresolved=%v error=%v", empty.Unresolved, err)
+	}
+	target := &SemanticTarget{
+		Repository: "provider", Package: "provider", File: "lib.mojo",
+		QualifiedName: "target", Kind: "function", Signature: "def target()", Source: "PROVIDER_SOURCE",
+	}
+	payload := SemanticPayload{
+		Version: 1, Language: LanguageMojo, Authoritative: true,
+		Files:   []SemanticFile{{Path: "main.mojo"}},
+		Symbols: []SemanticSymbol{{ID: "main", File: "main.mojo", Name: "main", QualifiedName: "main", Kind: "function", Signature: "def main()"}},
+		References: []SemanticReference{{File: "main.mojo", SourceID: "main", Kind: string(CallsDirect),
+			StartLine: 1, Start: 1, EndLine: 1, End: 2, Target: target}},
+		Imports: []SemanticImport{{File: "main.mojo", SourceID: "main", RequestedPackage: "provider", Target: target}},
+	}
+	set, err := NormalizeSemantic(context.Background(), repository, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relations := 0
+	for _, edge := range set.Edges {
+		if edge.Kind == CallsDirect || edge.Kind == ImportsSymbol {
+			relations++
+			if edge.Confidence != Candidate {
+				t.Errorf("Mojo relation = %+v, want CANDIDATE", edge)
+			}
+		}
+	}
+	if relations != 2 || len(set.Unresolved) != 1 || set.Unresolved[0].Reason != "DIAGNOSTICS_COMPLETENESS_UNKNOWN" {
+		t.Fatalf("relations=%d unresolved=%+v, want two candidates and a coverage limitation", relations, set.Unresolved)
+	}
+}
+
 func TestNormalizeSemanticKeepsMojoModuleAndOverloadIdentities(t *testing.T) {
 	repository := workspace.Repository{Name: "mojo-app", Path: "/repos/mojo-app"}
 	payload := SemanticPayload{
@@ -335,12 +373,16 @@ func TestNormalizeSemanticKeepsMojoModuleAndOverloadIdentities(t *testing.T) {
 			}
 			defines[edge.TargetKey] = true
 		case CallsDirect:
-			if edge.SourceKey != keys["caller"] || edge.Confidence != ExactTypechecked ||
+			if edge.SourceKey != keys["caller"] || edge.Confidence != Candidate ||
 				edge.Provenance != MojoLSPUse || edge.EvidenceKey == "" {
 				t.Errorf("Mojo call = %#v", edge)
 			}
 			calls[edge.TargetKey] = true
 		}
+	}
+	if len(set.Unresolved) != 1 || set.Unresolved[0].Reason != "DIAGNOSTICS_COMPLETENESS_UNKNOWN" ||
+		set.Unresolved[0].RepositoryKey != RepositoryKey(repository.Name) || set.Unresolved[0].FileKey != "" {
+		t.Fatalf("Mojo coverage = %#v, want repository-scoped diagnostics uncertainty", set.Unresolved)
 	}
 	if len(defines) != 3 || !defines[keys["choose-int"]] || !defines[keys["choose-string"]] || !defines[keys["caller"]] {
 		t.Errorf("definitions = %v, want three distinct provider identities %v", defines, keys)

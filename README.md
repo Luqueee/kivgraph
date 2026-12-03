@@ -105,6 +105,8 @@ backlog and the acceptance gate of every phase are in [`TASKS.md`](TASKS.md).
   `scip-java` and C# through `scip-dotnet`, the compilers' own indexers.
   Mojo indexes `.mojo` sources using the SDK's `mojo-lsp-server`. Put it on
   `PATH` or set `mojo.analyzer_command` to its executable, then run `kivgraph index`.
+  Mojo relations are `CANDIDATE` and coverage is a lower bound: the server
+  does not signal when diagnostics are complete.
 - **Semantic dependencies:** Python and Dart imports can publish a package
   dependency when exactly one registered provider owns the requested package;
   symbol-level cross-repository edges require an explicit provider identity.

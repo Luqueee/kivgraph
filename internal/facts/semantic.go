@@ -228,6 +228,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		packageRoot = root
 	}
 	packageKey := PackageKey(payload.Language, name, packageName)
+	authoritative := payload.Authoritative && payload.Language != LanguageMojo
 	set := Set{Repositories: []Repository{{Key: repositoryKey, Name: name, RootPath: root, Languages: []Language{payload.Language}}}}
 	set.Packages = append(set.Packages, Package{Key: packageKey, RepositoryKey: repositoryKey, Language: payload.Language, Name: packageName, RootPath: filepath.Clean(packageRoot), ManifestPath: payload.Package.ManifestPath})
 	set.Edges = append(set.Edges, Edge{Kind: ContainsPackage, SourceKey: repositoryKey, TargetKey: packageKey, Confidence: StructuralCertain, Provenance: PackageManifest})
@@ -360,7 +361,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		sourceKey := symbolKeys[reference.SourceID]
 		targetKey := symbolKeys[reference.TargetID]
 		confidence := Candidate
-		if payload.Authoritative {
+		if authoritative {
 			confidence = ExactTypechecked
 		}
 		if targetKey == "" && reference.Target != nil {
@@ -371,7 +372,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 			}
 			if reference.Target.Repository != name {
 				hasExternalTarget = true
-				if reference.Target.Source == "PROVIDER_SOURCE" {
+				if payload.Language != LanguageMojo && reference.Target.Source == "PROVIDER_SOURCE" {
 					confidence = ExactPackageMapped
 				}
 			}
@@ -402,7 +403,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 		}
 		targetKey := symbolKeys[importFact.TargetID]
 		confidence := Candidate
-		if payload.Authoritative {
+		if authoritative {
 			confidence = ExactTypechecked
 		}
 		if targetKey == "" && importFact.Target != nil {
@@ -413,7 +414,7 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 			}
 			if importFact.Target.Repository != name {
 				hasExternalTarget = true
-				if importFact.Target.Source == "PROVIDER_SOURCE" {
+				if payload.Language != LanguageMojo && importFact.Target.Source == "PROVIDER_SOURCE" {
 					confidence = ExactPackageMapped
 				}
 			}
@@ -448,6 +449,13 @@ func NormalizeSemantic(ctx context.Context, repository workspace.Repository, pay
 			return Set{}, fmt.Errorf("%w: unresolved reference reports unreported file %q", ErrInvalidFacts, unresolved.File)
 		}
 		set.Unresolved = append(set.Unresolved, UnresolvedReference{RepositoryKey: repositoryKey, FileKey: fileKey, Language: payload.Language, SourceSymbolKey: symbolKeys[unresolved.SourceID], RequestedPackage: firstNonEmptySemantic(unresolved.RequestedPackage, packageName), RequestedSymbol: unresolved.RequestedSymbol, Reason: unresolved.Reason, Detail: unresolved.Detail, Start: Position{Line: unresolved.StartLine, Column: unresolved.StartColumn, Offset: unresolved.Start}})
+	}
+	if payload.Language == LanguageMojo && len(payload.Files) != 0 {
+		set.Unresolved = append(set.Unresolved, UnresolvedReference{
+			RepositoryKey: repositoryKey, Language: LanguageMojo, RequestedPackage: packageName,
+			Reason: "DIAGNOSTICS_COMPLETENESS_UNKNOWN",
+			Detail: "the Mojo language server does not signal when diagnostics are complete",
+		})
 	}
 	set.Sort()
 	if err := set.Validate(); err != nil && !hasExternalTarget {

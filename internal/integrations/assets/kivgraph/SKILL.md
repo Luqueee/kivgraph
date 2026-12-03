@@ -188,8 +188,9 @@ Python, Dart, Java, C# and Mojo notes:
   afterwards, so a pass leaves the repository exactly as it found it.
 - Mojo uses the SDK's `mojo-lsp-server`. References are resolved at each use,
   not by asking a declaration for its incoming references: the SDK's reverse
-  lookup can miss callers in another file. External targets are not proof of
-  an indexed provider.
+  lookup can miss callers in another file. Relations are `CANDIDATE` and
+  coverage is a lower bound because diagnostics may arrive after analysis.
+  External targets are not proof of an indexed provider.
 
 ## Choosing a view
 

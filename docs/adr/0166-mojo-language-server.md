@@ -9,9 +9,11 @@ An empty reverse lookup is not evidence that a Mojo declaration has no users.
 
 The loader uses one immutable version of each document per pass. It enumerates
 document symbols and semantic tokens, resolves uses at their source positions,
-and emits the shared semantic payload. Only an unambiguous resolved target
-among the indexed declarations justifies an exact edge. An SDK diagnostic or
-external definition does not become an edge by name. An unavailable analyzer
+and emits the shared semantic payload. Resolved targets among indexed
+declarations are published as `CANDIDATE`, not exact: the server does not
+signal when diagnostics are complete, so a later diagnostic may invalidate a
+resolution. The graph records a repository-level completeness limitation.
+External definitions do not become edges by name. An unavailable analyzer
 leaves a declared repository-level hole instead of stopping other languages.
 
 SDK `1.2.0` uses byte columns for these operations: following an emoji, a

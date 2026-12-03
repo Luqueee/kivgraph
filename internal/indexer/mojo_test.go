@@ -114,12 +114,12 @@ func TestMojoIndexBypassesFactCache(t *testing.T) {
 		if edge.Kind != facts.CallsDirect || byKey[edge.SourceKey].Name != "main" || target.Name != "pick" {
 			continue
 		}
-		if edge.Confidence != facts.ExactTypechecked || target.Start.Line != 1 {
-			t.Fatalf("main calls the wrong overload or lacks exact evidence: edge=%+v target=%+v", edge, target)
+		if edge.Confidence != facts.Candidate || target.Start.Line != 1 {
+			t.Fatalf("main calls the wrong overload or lacks candidate evidence: edge=%+v target=%+v", edge, target)
 		}
 		found = true
 	}
 	if !found {
-		t.Fatal("missing exact cross-file call from main to the aliased pick overload")
+		t.Fatal("missing candidate cross-file call from main to the aliased pick overload")
 	}
 }

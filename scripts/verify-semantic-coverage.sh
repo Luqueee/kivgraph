@@ -86,7 +86,7 @@ fi
 go test ./internal/csharploader -run 'TestRunAgainstTheFixture|TestRecordedIndexMatchesTheToolchain' -count=1
 
 if ! command -v mojo-lsp-server >/dev/null 2>&1; then
-  echo "The Mojo SDK (mojo-lsp-server) is required for exact Mojo coverage" >&2
+  echo "The Mojo SDK (mojo-lsp-server) is required for Mojo coverage" >&2
   exit 1
 fi
 go test ./internal/mojoloader -run '^TestMojoSemanticCoverage$' -count=1
