@@ -23,21 +23,21 @@
   },
   "dependencies": {
     "@astrojs/markdown-remark": "7.3.10",
-    "@astrojs/node": "11.1.14",
-    "@astrojs/sitemap": "3.7.6",
-    "@astrojs/starlight": "0.43.1",
+    "@astrojs/node": "11.1.15",
+    "@astrojs/sitemap": "3.7.7",
+    "@astrojs/starlight": "0.43.2",
     "@astrojs/starlight-tailwind": "5.0.0",
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
-    "astro": "7.4.13",
+    "astro": "7.4.14",
     "gsap": "^3.15.1",
-    "posthog-js": "^1.453.2",
+    "posthog-js": "^1.456.6",
     "tailwindcss": "4.3.5",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
-    "@biomejs/biome": "2.6.8",
+    "@biomejs/biome": "2.6.9",
     "@tailwindcss/vite": "4.3.5",
     "rehype-external-links": "^3.0.0",
     "typescript": "6.0.3"
