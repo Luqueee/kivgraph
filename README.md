@@ -1,25 +1,17 @@
 # Kivgraph
-[![kivgraph MCP server](https://glama.ai/mcp/servers/Luqueee/kivgraph/badges/score.svg)](https://glama.ai/mcp/servers/Luqueee/kivgraph)
-> [!NOTE]
-> **Kivgraph began as a research project.** It explored whether a local semantic
-> code graph could reduce the amount of context coding agents need to inspect.
->
-> The resulting tool remains useful for structured code navigation,
-> cross-repository relationships, and impact analysis. However, the research
-> **did not demonstrate a reliable net token saving over long, end-to-end agent
-> conversations**. While some isolated queries can use substantially fewer
-> tokens than `grep` plus file reads, those savings did not consistently
-> translate into lower token usage across realistic long-running agent
-> workflows.
->
-> The benchmark results and their limitations are preserved in
-> [`benchmarks/`](benchmarks/), including the
-> [end-to-end agent benchmark](benchmarks/agent-e2e/report.md).
 
-Kivgraph is a local **cross-repository code intelligence MCP server for AI
-coding agents**. It builds a canonical semantic code graph across multiple
-registered repositories and answers questions about symbols, repository
-relationships, callers, dependencies and change impact.
+[![kivgraph MCP server](https://glama.ai/mcp/servers/Luqueee/kivgraph/badges/score.svg)](https://glama.ai/mcp/servers/Luqueee/kivgraph)
+
+**Local semantic code intelligence for AI coding agents.** Kivgraph indexes
+repositories into a code graph and exposes it through the Model Context Protocol
+(MCP). Find callers and implementations, trace dependencies across repositories,
+and assess the impact of a change.
+
+[Documentation](https://kivgraph.dev/) ·
+[Quickstart](#quickstart) ·
+[Supported languages](#status) ·
+[Benchmarks](benchmarks/) ·
+[License](LICENSE)
 
 [![Kivgraph graph viewer preview](docs/assets/kivgraph-viewer.png)](docs/assets/kivgraph-ui-demo.mp4)
 
@@ -29,14 +21,39 @@ relationships, callers, dependencies and change impact.
   <em><code>kivgraph ui</code> — read-only 3D view of the published graph.</em>
 </p>
 
-It indexes a corpus once and serves an immutable graph: the edges are resolved
-by `go/types`, the TypeScript checker and `rust-analyzer`, not by matching
-names. That is the difference from a search tool, and it is what makes an empty
-answer worth something — an empty reference list means **nobody calls it**, not
-that nothing was found, and `grep` cannot tell those apart.
+Kivgraph serves an immutable published graph. Go, TypeScript and Rust
+relationships are resolved with `go/types`, the TypeScript checker and
+`rust-analyzer`, rather than by matching names. Coverage and resolution vary by
+language and configuration; unresolved references remain visible instead of
+being presented as exact matches.
 
-Kivgraph is focused on semantic code relationships, not automatic discovery of
+Kivgraph focuses on semantic code relationships, not automatic discovery of
 every HTTP, gRPC, Kafka or database runtime flow between services.
+
+> [!NOTE]
+> Kivgraph began as a research project into reducing agent context costs.
+> Isolated queries can use fewer tokens than search and file reads, but the
+> research did **not** demonstrate reliable net token savings across long,
+> end-to-end agent conversations. See the
+> [end-to-end benchmark](benchmarks/agent-e2e/report.md) and its limitations.
+
+## Quickstart
+
+Install a [published release](#installation), then register a repository and
+publish its graph. Adjust the path and languages for your project:
+
+```bash
+kivgraph init --repository project=/absolute/path/to/project --languages go,typescript,rust
+kivgraph doctor
+kivgraph index --full
+kivgraph configure
+```
+
+`configure` connects supported coding agents; it does not index repositories.
+For multiple repositories, repeat `--repository` when running `init`. Indexing
+requires the platform and language prerequisites described below. See the
+[installation guide](#installation) for Windows and the
+[documentation](https://kivgraph.dev/) for client setup.
 
 ## Documentation
 
@@ -441,9 +458,10 @@ Configure any MCP client to start the server over STDIO:
 ```
 
 `kivgraph serve` starts before a graph exists: with no published generation it
-completes the handshake, publishes no query tool and puts the rebuild command in
-`instructions`. A client launches the process itself, so exiting would read as a
-crash. It writes MCP framing exclusively to `stdout` and logs to `stderr`.
+completes the handshake, exposes indexing controls rather than graph-query tools,
+and puts the rebuild command in `instructions`. A client launches the process
+itself, so exiting would read as a crash. It writes MCP framing exclusively to
+`stdout` and logs to `stderr`.
 
 ## Requirements
 
