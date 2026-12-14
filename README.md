@@ -41,19 +41,19 @@ Linux and macOS:
 
 ```bash
 curl -fsSL https://kivgraph.dev/install.sh | bash
-export PATH="$HOME/.local/bin:$PATH"
 ```
 
 Windows (PowerShell 5.1 or later):
 
 ```powershell
 irm https://kivgraph.dev/install.ps1 | iex
-$env:PATH = "$env:LOCALAPPDATA\Programs\kivgraph-bin;$env:PATH"
 ```
 
-The installers verify the release archive and bundle checksums. If you set a
-custom `KIVGRAPH_BIN_DIR`, add that directory to `PATH` instead. For runtime
-requirements, installation options and macOS signing details, see the
+The installers verify the release archive and bundle checksums and ask before
+adding the launcher directory to your `PATH`. On Linux and macOS, follow the
+printed instructions to activate it in your current shell. You can also copy the
+command for your platform from [kivgraph.dev](https://kivgraph.dev/#install).
+For requirements and installation options, see the
 [installation guide](landing/src/content/docs/install.md).
 
 ### 2. Index and connect

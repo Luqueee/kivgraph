@@ -108,10 +108,15 @@ and puts launchers in `~/.local/bin`. On Windows it is
 `%LOCALAPPDATA%\Programs\kivgraph` and `%LOCALAPPDATA%\Programs\kivgraph-bin`.
 Override both with `KIVGRAPH_INSTALL_ROOT` and `KIVGRAPH_BIN_DIR`.
 
-Neither installer edits your `PATH` — an installer whose effects outlive an
-uninstall is not one this project ships — and both say so when the launcher
-directory is not on it. The Windows one also prints the `setx` line that would
-add it for the current account.
+When the launcher directory is not on `PATH`, the installers ask for permission
+before adding it persistently. On Linux and macOS, the installer prints a command
+to activate it in the current shell: a child process cannot change its parent's
+environment. On Windows, the `iex` form also updates the current PowerShell
+session when you accept. Other running applications may need a restart.
+Without an interactive terminal, or if you decline, the installer leaves
+`PATH` unchanged and prints manual instructions. The PATH entry remains after
+uninstall; remove it from your shell configuration or user environment if you
+no longer want it.
 
 It never modifies a registered repository or creates an index. Installing
 Kivgraph and initialising it are two separate acts, with one exception that you
@@ -135,10 +140,9 @@ prints the `kivgraph configure` command to run later. `install.sh` reads the
 answer from `/dev/tty`, so the piped `curl | bash` form can still ask. Any other
 value is refused.
 
-Add the launcher directory to the current shell and verify both runtimes:
+Once the launcher directory is on your `PATH`, verify both runtimes:
 
 ```bash
-export PATH="$HOME/.local/bin:$PATH"
 kivgraph version
 kivgraph-ts-worker <<'EOF'
 hello
