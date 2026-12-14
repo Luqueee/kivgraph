@@ -100,10 +100,20 @@ contract.
 
 ## Languages and platforms
 
-Kivgraph supports Go, TypeScript, Rust, Python, Dart, Java, C# and Mojo.
-Python's bundled AST fallback and Mojo produce `CANDIDATE` relationships;
-exact Python analysis requires a Pyright-compatible server. Language-specific
-analyzers and toolchains may be required.
+| Language | Semantic support | Analyzer |
+| --- | --- | --- |
+| Go | Exact where resolved | `go/types` |
+| TypeScript | Exact where resolved | TypeScript checker |
+| Rust | Exact where resolved | `rust-analyzer` |
+| Python | Exact with analyzer; candidates in fallback | Pyright/BasedPyright or bundled AST worker |
+| Dart | Exact where resolved | Dart Analysis Server |
+| Java | Exact where resolved | `scip-java` |
+| C# | Exact where resolved | `scip-dotnet` |
+| Mojo | Candidates; coverage is a lower bound | Mojo SDK language server |
+
+`EXACT` requires sufficient evidence; `CANDIDATE` is a plausible but unproven
+relationship. Coverage varies by language, project and configuration, and
+analyzers or toolchains may need to be installed separately.
 
 Published bundles target Linux amd64, macOS arm64 and Windows amd64. Indexing
 requires an OS-enforced memory budget; it is supported on Linux and Windows when
