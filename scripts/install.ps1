@@ -311,7 +311,7 @@ try {
             $onSessionPath = @($env:PATH -split ';' | Where-Object {
                 $_.Trim().Trim('"').TrimEnd('\', '/') -eq $binDir.TrimEnd('\', '/')
             }).Count -gt 0
-            if (-not $onUserPath -and -not [Console]::IsInputRedirected -and -not $binDir.Contains(';')) {
+            if (-not $onUserPath -and -not [Console]::IsInputRedirected -and -not $binDir.Contains(';') -and -not $binDir.Contains('%')) {
                 $answer = Read-Host "install: add $binDir to your user PATH permanently? [y/N]"
                 if ($answer -match '^(?i:y|yes)$') {
                     $newPath = if ($userPath) { $userPath.TrimEnd(';') + ';' + $binDir } else { $binDir }
@@ -348,6 +348,9 @@ public static class KivgraphEnvironmentNotification {
             }
             if ($binDir.Contains(';')) {
                 Write-Warning 'the launcher directory contains a semicolon and cannot be added to PATH'
+            }
+            elseif ($binDir.Contains('%')) {
+                Write-Warning 'the launcher directory contains a percent sign and cannot be safely added to the persistent PATH; use the full launcher path'
             }
             elseif (-not $onSessionPath) {
                 Write-Host "install: to use the launchers in this PowerShell session, run:"

@@ -341,9 +341,9 @@ configure_path() {
   fi
 
   if [[ "$shell_name" == fish ]]; then
-    printf 'kivgraph install: to use kivgraph in this shell, run: %s\n' "$line"
+    printf 'kivgraph install: to use kivgraph in fish, run: %s\n' "$line"
   else
-    printf 'kivgraph install: to use kivgraph in this shell, run: export PATH=%s:"$PATH"\n' "$quoted"
+    printf 'kivgraph install: to use kivgraph in bash or zsh, run: export PATH=%s:"$PATH"\n' "$quoted"
   fi
 }
 configure_path

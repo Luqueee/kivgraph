@@ -63,9 +63,13 @@ func TestWindowsInstallerPathConsent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch filepath.Base(r.URL.Path) {
 		case "kivgraph-windows-amd64.zip":
-			_, _ = w.Write(archive.Bytes())
+			if _, err := w.Write(archive.Bytes()); err != nil {
+				t.Errorf("writing archive: %v", err)
+			}
 		case "SHA256SUMS":
-			_, _ = w.Write([]byte(sum))
+			if _, err := w.Write([]byte(sum)); err != nil {
+				t.Errorf("writing checksums: %v", err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -87,10 +91,14 @@ func TestWindowsInstallerPathConsent(t *testing.T) {
 		{"approved", "y", true, true},
 		{"refused", "n", true, false},
 		{"noninteractive", "y", false, false},
+		{"percent", "y", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caseDir := filepath.Join(dir, tc.name)
 			bin := filepath.Join(caseDir, "custom launcher")
+			if tc.name == "percent" {
+				bin = filepath.Join(caseDir, "%SystemRoot%")
+			}
 			result := filepath.Join(dir, tc.name+".json")
 			cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", wrapper)
 			cmd.Env = append(os.Environ(), "INSTALL_SCRIPT="+installer, "KIVGRAPH_INSTALL_ROOT="+filepath.Join(caseDir, "install"), "KIVGRAPH_BIN_DIR="+bin, "KIVGRAPH_RELEASE_BASE_URL="+server.URL, "KIVGRAPH_VERSION=v1.2.3", "KIVGRAPH_CONFIGURE=0", "KIVGRAPH_TELEMETRY=0", "TEST_RESULT="+result, "TEST_ANSWER="+tc.answer, fmt.Sprintf("TEST_INTERACTIVE=%t", tc.interactive))
@@ -110,7 +118,7 @@ func TestWindowsInstallerPathConsent(t *testing.T) {
 			}
 			base := `C:\Other;%SystemRoot%\System32`
 			wantUser, wantSession, wantPrompts := base, `C:\Session`, 0
-			if tc.interactive {
+			if tc.interactive && tc.name != "percent" {
 				wantPrompts = 2
 			}
 			if tc.approved {

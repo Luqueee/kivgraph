@@ -104,10 +104,10 @@ func TestInstallPathConsent(t *testing.T) {
 			}
 			output := run(tc.interactive, tc.answer)
 			if tc.name == "colon" {
-				if !strings.Contains(output, "cannot be added to PATH") || strings.Contains(output, "to use kivgraph in this shell, run:") {
+				if !strings.Contains(output, "cannot be added to PATH") || strings.Contains(output, "to use kivgraph in ") {
 					t.Fatalf("incorrect instruction for colon in PATH: %s", output)
 				}
-			} else if !strings.Contains(output, "to use kivgraph in this shell, run:") {
+			} else if !strings.Contains(output, "to use kivgraph in ") {
 				t.Fatalf("missing activation instruction: %s", output)
 			}
 			content, err := os.ReadFile(profile)

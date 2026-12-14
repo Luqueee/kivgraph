@@ -74,8 +74,7 @@ supported coding agents; it does not index repositories. See the
 [installation guide](landing/src/content/docs/install.md) for prerequisites.
 
 For a project-local index instead, run `kivgraph index` from the project
-directory. To inspect the published graph, run `kivgraph graph status` or
-`kivgraph ui`.
+directory. View that graph with `kivgraph ui --config .kivgraph/config.yaml`.
 
 ## MCP tools
 
@@ -94,9 +93,9 @@ directory. To inspect the published graph, run `kivgraph graph status` or
 | What is indexed, and is it current? | `list_repositories`, `graph_status` |
 | How is indexing progressing? | `get_index_status` |
 
-The server exposes thirteen read-only tools and two consent-gated indexing
-tools. See the [MCP reference](docs/protocol/mcp-surface-v3.md) for the full
-contract.
+Graph-query tools require a published generation. The two consent-gated indexing
+tools require a configured indexer. See the
+[MCP reference](docs/protocol/mcp-surface-v3.md) for the full contract.
 
 ## Languages and platforms
 
