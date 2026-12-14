@@ -23,8 +23,8 @@ What it verifies, before anything is written outside a temporary directory:
   3. The bundle's own SHA256SUMS, over every file it carries.
   4. That the programs it promises are there.
 
-It does not add anything to PATH. The shell installer does not either, and an
-installer that edits an environment is one whose effects outlive an uninstall.
+It offers to add the launcher directory to the user PATH after installation.
+The change persists beyond uninstall and is made only with interactive consent.
 #>
 
 [CmdletBinding()]
@@ -298,10 +298,78 @@ try {
     Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
 
     Write-Host "install: kivgraph $installedVersion is in $installRoot"
-    $onPath = ($env:PATH -split ';') | Where-Object { $_.TrimEnd('\') -eq $binDir.TrimEnd('\') }
-    if (-not $onPath) {
-        Write-Host "install: $binDir is not on PATH. To add it for this account:"
-        Write-Host "install:   setx PATH `"%PATH%;$binDir`""
+    # Keep the registry's unexpanded value: expanding it here would silently
+    # replace existing %VARIABLE% entries with their current values.
+    $pathLiteral = $binDir.Replace("'", "''")
+    try {
+        $environmentKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+        try {
+            $userPath = [string]$environmentKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $onUserPath = @($userPath -split ';' | Where-Object {
+                [Environment]::ExpandEnvironmentVariables($_.Trim().Trim('"')).TrimEnd('\', '/') -eq $binDir.TrimEnd('\', '/')
+            }).Count -gt 0
+            $onSessionPath = @($env:PATH -split ';' | Where-Object {
+                $_.Trim().Trim('"').TrimEnd('\', '/') -eq $binDir.TrimEnd('\', '/')
+            }).Count -gt 0
+            if (-not $onUserPath -and -not [Console]::IsInputRedirected -and -not $binDir.Contains(';') -and -not $binDir.Contains('%')) {
+                $answer = Read-Host "install: add $binDir to your user PATH permanently? [y/N]"
+                if ($answer -match '^(?i:y|yes)$') {
+                    $newPath = if ($userPath) { $userPath.TrimEnd(';') + ';' + $binDir } else { $binDir }
+                    $kind = if ($userPath) { $environmentKey.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+                    $environmentKey.SetValue('Path', $newPath, $kind)
+                    $onUserPath = $true
+                    try {
+                        if (-not ('KivgraphEnvironmentNotification' -as [type])) {
+                            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class KivgraphEnvironmentNotification {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wParam,
+        string lParam, uint flags, uint timeout, out UIntPtr result);
+}
+'@
+                        }
+                        $result = [UIntPtr]::Zero
+                        if ([KivgraphEnvironmentNotification]::SendMessageTimeout(
+                                [IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 1000, [ref]$result) -eq [IntPtr]::Zero) {
+                            Write-Warning 'could not notify applications of the PATH change; restart them to pick it up'
+                        }
+                    }
+                    catch {
+                        Write-Warning "could not notify applications of the PATH change; restart them to pick it up: $($_.Exception.Message)"
+                    }
+                    if (-not $onSessionPath) {
+                        $env:PATH = if ($env:PATH) { $env:PATH.TrimEnd(';') + ';' + $binDir } else { $binDir }
+                        $onSessionPath = $true
+                    }
+                    Write-Host 'install: user PATH updated; existing terminals may need restarting'
+                }
+            }
+            if ($binDir.Contains(';')) {
+                Write-Warning 'the launcher directory contains a semicolon and cannot be added to PATH'
+            }
+            elseif ($binDir.Contains('%')) {
+                Write-Warning 'the launcher directory contains a percent sign and cannot be safely added to the persistent PATH; use the full launcher path'
+            }
+            elseif (-not $onSessionPath) {
+                Write-Host "install: to use the launchers in this PowerShell session, run:"
+                Write-Host "install:   `$env:PATH += ';' + '$pathLiteral'"
+            }
+            if (-not $onUserPath) {
+                Write-Host "install: user PATH was not changed; add $binDir in Windows environment variables if desired"
+            }
+        }
+        finally {
+            if ($environmentKey) { $environmentKey.Dispose() }
+        }
+    }
+    catch {
+        Write-Warning "could not update user PATH: $($_.Exception.Message)"
+        Write-Host "install: add $binDir in Windows environment variables if desired"
+        if (-not $binDir.Contains(';')) {
+            Write-Host "install: for this PowerShell session, run: `$env:PATH += ';' + '$pathLiteral'"
+        }
     }
     Write-Host "install: run `"$installedExecutable`" configure to set up MCP, skill, hooks, daemon and instructions"
 

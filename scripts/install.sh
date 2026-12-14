@@ -275,9 +275,78 @@ new_root_installed=false
 
 printf 'kivgraph install: installed %s in %s\n' "$installed_version" "$install_root"
 printf 'kivgraph install: launchers in %s\n' "$bin_dir"
-if [[ ":${PATH}:" != *":${bin_dir}:"* ]]; then
-  printf 'kivgraph install: add %s to PATH before using kivgraph\n' "$bin_dir"
-fi
+
+configure_path() {
+  local shell_name profile line quoted answer
+  if [[ "$bin_dir" == *:* ]]; then
+    printf 'kivgraph install: launcher directory contains a colon and cannot be added to PATH: %s\n' "$bin_dir" >&2
+    printf 'kivgraph install: use the launchers by their full paths or choose a KIVGRAPH_BIN_DIR without a colon\n' >&2
+    return 0
+  fi
+  [[ ":${PATH}:" != *":${bin_dir}:"* ]] || return 0
+
+  shell_name=${SHELL:-}
+  shell_name=${shell_name##*/}
+  quoted=${bin_dir//\'/\'\\\'\'}
+  quoted="'$quoted'"
+  case "$shell_name" in
+    bash)
+      if [[ "$host_system" == Darwin ]]; then
+        if [[ -e "$HOME/.bash_profile" || -L "$HOME/.bash_profile" ]]; then
+          profile="$HOME/.bash_profile"
+        elif [[ -e "$HOME/.bash_login" || -L "$HOME/.bash_login" ]]; then
+          profile="$HOME/.bash_login"
+        elif [[ -e "$HOME/.profile" || -L "$HOME/.profile" ]]; then
+          profile="$HOME/.profile"
+        else
+          profile="$HOME/.bash_profile"
+        fi
+      else
+        profile="$HOME/.bashrc"
+      fi
+      line="export PATH=$quoted:\"\$PATH\""
+      ;;
+    zsh)
+      profile="${ZDOTDIR:-$HOME}/.zshrc"
+      line="export PATH=$quoted:\"\$PATH\""
+      ;;
+    fish)
+      profile="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
+      quoted=${bin_dir//\\/\\\\}
+      quoted=${quoted//\'/\\\'}
+      line="fish_add_path -g -- '$quoted'"
+      ;;
+    *) profile="" ;;
+  esac
+
+  if [[ -n "$profile" ]] && grep -Fxq -- "$line" "$profile" 2>/dev/null; then
+    printf 'kivgraph install: PATH is already configured in %s\n' "$profile"
+  elif [[ -n "$profile" ]] && { exec 3<>/dev/tty; } 2>/dev/null; then
+    printf 'kivgraph install: add %s to PATH in %s? [y/N] ' "$bin_dir" "$profile" >&3
+    IFS= read -r answer <&3 || answer=n
+    exec 3>&-
+    case "$answer" in
+      y|Y|yes|YES)
+        if mkdir -p -- "$(dirname -- "$profile")" &&
+          printf '\n%s\n' "$line" >>"$profile"; then
+          printf 'kivgraph install: added PATH configuration to %s\n' "$profile"
+        else
+          printf 'kivgraph install: could not update %s\n' "$profile" >&2
+        fi
+        ;;
+      *) printf 'kivgraph install: PATH configuration skipped\n' ;;
+    esac
+  else
+    printf 'kivgraph install: PATH was not changed\n'
+  fi
+
+  if [[ "$shell_name" == fish ]]; then
+    printf 'kivgraph install: to use kivgraph in fish, run: %s\n' "$line"
+  else
+    printf 'kivgraph install: to use kivgraph in bash or zsh, run: export PATH=%s:"$PATH"\n' "$quoted"
+  fi
+}
+configure_path
 # Configuration is offered only after the bundle and its launchers are safely
 # installed. `/dev/tty` is used instead of stdin because the documented curl
 # pipeline owns stdin; when there is no terminal the install remains usable and
