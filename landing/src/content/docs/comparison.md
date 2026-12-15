@@ -288,9 +288,10 @@ answer zero on that question.
 
 The two passes above are the only cross-tool comparison, and neither has been
 repeated on a newer build. The measurements below are Kivgraph against itself,
-from `0.10.1` to `0.10.3`, with no other tool in them. The first can be
-reproduced from public repositories pinned to a commit; the second, a private
-registry, cannot be reproduced from outside this machine.
+from `0.10.1` to `0.10.4`, with no other tool in them. The first can be
+reproduced from public repositories pinned to a commit; the agent sessions are
+committed with their raw captures; the workspace and registry measurements run
+on private code and cannot be reproduced from outside this machine.
 
 ### Who calls this symbol, on three public repositories
 
@@ -358,6 +359,50 @@ parameter and a property under one name, so it was replaced by `Hooks`. On this
 repository's own corpus, `0.10.1` gave `0.82x` and the plain tools were cheaper
 on five of six; that report is committed in `benchmarks/mcp-token-cost/`.
 
+On `0.10.4` the ratchet passes with no baseline moved: `cobra` `2,696` against a
+baseline of `2,696`, `ky` `2,235` against `2,229` and `ripgrep` `4,429` against
+`4,428`. An earlier build of the change that became `0.10.4` cost `cobra` `2,991`, `10.9 %`
+over the `5 %` ceiling, because every `find_references` answer carried a token
+only a later position lookup needs; it now travels only with `detailed` or
+`include_evidence` answers.
+
+### Agent sessions: Kivgraph against `grep` and read
+
+The tables above price an answer. This one prices a session: a headless agent
+given one question about a pinned public repository, once with Kivgraph's tools
+and once with only `grep` and file reads, run as matched pairs and judged
+against hand-written facts. Six questions over the same `cobra`, `ky` and
+`ripgrep` corpora, ten pairs per question, reasoning off, summed wall time per
+arm (not makespan). The procedure, the launchers and every capture are in
+`benchmarks/mcp-token-cost/agent-runs.md` and the two reports below.
+
+| report | arm | complete answers | wall time | tokens | cost | faster pairs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `six-checked-short-name-off-vs-grep-ten.json` | `grep` + read | `59/60` | `531.7 s` | `10,285,013` | `$0.2105` | |
+| | Kivgraph | `57/60` | `421.6 s` | `10,167,080` | `$0.2061` | `43/60` |
+| `…-replication-ten.json` | `grep` + read | `59/60` | `459.9 s` | `10,371,581` | `$0.2140` | |
+| | Kivgraph | `54/60` | `428.9 s` | `10,366,476` | `$0.2128` | `40/60` |
+
+Over the `120` pairs Kivgraph was faster in `83`. It also gave a complete answer
+in `111` against `118` for the plain tools, so the speed was not free. The gap
+between the two batches is the result: `20.7 %` less time in the first and
+`6.7 %` in the second, so the first figure is not a property of the tool.
+Per question in the replication, in seconds
+(`grep` + read against Kivgraph): `GetActiveHelpConfig` `84.6` / `122.3`,
+`Command.PrintErr` `49.3` / `39.6`, `delay` `73.5` / `56.3`, `getContentLength`
+`86.6` / `59.1`, `without_terminator` `101.7` / `84.7`, `LineStep::next_impl`
+`64.2` / `66.9`. Kivgraph lost on two of the six. Tokens differ by `1.2 %` or
+less and cost by `2.1 %` or less in both batches: a session is dominated by
+reading source, not by the answer.
+
+Several things that sounded better did not survive the same procedure, and
+nothing here shipped on them: suggesting a caller query copied it `0` times in
+`10` sessions and raised calls from `36` to `44`; an optional hybrid mode was
+used `0` times in `10`; and an output-thinking variant cut output tokens by
+`30 %` but lost a required fact. The grades were corrected against the raw
+answers after review: where a report disagrees with an earlier summary, the
+report and its captures are the record.
+
 ### A repeated pass on a large workspace
 
 A private registry of `60` repositories and `553,271` symbols, indexed warm on a
@@ -377,6 +422,30 @@ The peak falls because the pass lets go of the facts once they are loaded into
 the database. The binary cache did not move the peak (`5,675 MB` to `5,755 MB`);
 it moved the CPU and the disk. The corpus is private, so these are not
 reproducible by anyone else.
+
+### Indexing real workspaces on 0.10.4
+
+Three private workspaces indexed once cold and once warm with the released
+`0.10.4` bundle on `darwin/arm64`, each in its own `HOME`, with the Go module
+cache populated for all but the kena row (see below). Wall time and maximum
+resident set size are from `/usr/bin/time -l`. These are single passes and are
+not committed as reports.
+
+| workspace | repositories | cold | warm | max RSS, cold | symbols | edges |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| atenea-one (Go, TypeScript, Python, Rust) | `1` | `54.5 s` | `3.5 s` | `3,054 MB` | `10,474` | `62,073` |
+| taxiprime, nested repositories | `7` | `81.2 s` | `16.7 s` | `2,829 MB` | `97,631` | `374,112` |
+| kena, nested repositories | `62` | `285.7 s` | `44.9 s` | `6,855 MB` | `553,345` | `2,072,624` |
+
+Two things this does not show. A workspace that is only a container for Git
+checkouts indexes as nothing: registering the container gave `0` symbols for
+kena and `5,411` for taxiprime, and the nested repositories have to be
+registered one by one. And the kena row ran with its Go dependencies absent from
+the module cache, so no Go was indexed there; with them downloaded, `0.10.4`
+failed the whole pass on a reference to a field reached through a type alias,
+which a fix not yet released addresses. A Go module that needs a build list
+member no repository downloaded on its own is reported, not fetched, unless
+`go.allow_network` is set.
 
 ### The size of one answer
 
